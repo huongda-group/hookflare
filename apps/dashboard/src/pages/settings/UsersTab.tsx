@@ -1,4 +1,10 @@
-import { type Page, ROLES, type Role, type User } from "@hookflare/shared";
+import {
+	type Page,
+	ROLES,
+	type Role,
+	ssoEmail,
+	type User,
+} from "@hookflare/shared";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiTokensDialog } from "@/components/ApiTokensDialog";
@@ -24,7 +30,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/forms";
 import { useMe } from "@/lib/permissions";
 import { qk } from "@/lib/queries/keys";
@@ -36,16 +42,28 @@ type Pending = {
 	label: string;
 };
 
+function ssoErrorText(err: unknown): string {
+	if (err instanceof ApiError && err.code === "sso_email_taken") {
+		return "Another user already uses this SSO email.";
+	}
+	if (err instanceof ApiError && err.code === "network_error") {
+		return "Something went wrong.";
+	}
+	return errorText(err);
+}
+
 export function UsersTab() {
 	const qc = useQueryClient();
 	const me = useMe();
 	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
+	const [ssoEmail, setSsoEmail] = useState("");
 	const [role, setRole] = useState<Role>("viewer");
 	const [addError, setAddError] = useState<string | null>(null);
 	const [adding, setAdding] = useState(false);
 	const [pending, setPending] = useState<Pending | null>(null);
 	const [resetUser, setResetUser] = useState<string | null>(null);
+	const [ssoUser, setSsoUser] = useState<string | null>(null);
 	const [tokensUser, setTokensUser] = useState<string | null>(null);
 	const tokensButton = (name: string) => (
 		<Button
@@ -72,20 +90,30 @@ export function UsersTab() {
 			await api.post("/users", {
 				username: username.trim().toLowerCase(),
 				role,
-				password,
+				...(password ? { password } : {}),
+				...(ssoEmail.trim()
+					? { sso_email: ssoEmail.trim().toLowerCase() }
+					: {}),
 			});
 			setUsername("");
 			setPassword("");
+			setSsoEmail("");
 			await refresh();
 		} catch (err) {
-			setAddError(errorText(err));
+			setAddError(ssoErrorText(err));
 		} finally {
 			setAdding(false);
 		}
 	};
+	const addReady =
+		!adding &&
+		username.trim() !== "" &&
+		(password !== "" || ssoEmail.trim() !== "");
 	return (
 		<div className="space-y-4">
-			<DirtyFormGuard dirty={username !== "" || password !== ""}>
+			<DirtyFormGuard
+				dirty={username !== "" || password !== "" || ssoEmail !== ""}
+			>
 				{() => (
 					<div className="flex flex-wrap items-end gap-3">
 						<FormField
@@ -113,6 +141,18 @@ export function UsersTab() {
 								onChange={(e) => setPassword(e.target.value)}
 							/>
 						</FormField>
+						<FormField
+							className="w-56 max-w-full"
+							htmlFor="u-sso-email"
+							label="SSO email"
+						>
+							<Input
+								id="u-sso-email"
+								autoComplete="off"
+								value={ssoEmail}
+								onChange={(e) => setSsoEmail(e.target.value)}
+							/>
+						</FormField>
 						<Select value={role} onValueChange={(v) => setRole(v as Role)}>
 							<SelectTrigger className="w-36" aria-label="Role">
 								<SelectValue />
@@ -125,10 +165,7 @@ export function UsersTab() {
 								))}
 							</SelectContent>
 						</Select>
-						<Button
-							onClick={() => void add()}
-							disabled={adding || !username.trim() || !password}
-						>
+						<Button onClick={() => void add()} disabled={!addReady}>
 							Add user
 						</Button>
 					</div>
@@ -178,9 +215,14 @@ export function UsersTab() {
 					{
 						header: "Status",
 						cell: (u) => (
-							<span className="inline-flex items-center gap-2">
+							<span className="inline-flex flex-wrap items-center gap-2">
 								<StatusBadge status={u.disabled_at ? "disabled" : "active"} />
 								{u.disabled_at !== null && <TimeText ms={u.disabled_at} />}
+								{u.sso_email ? (
+									<span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-secondary px-2 py-1 text-[11px] font-medium whitespace-nowrap text-foreground">
+										SSO · {u.sso_linked ? "linked" : "pending first sign-in"}
+									</span>
+								) : null}
 							</span>
 						),
 					},
@@ -198,6 +240,14 @@ export function UsersTab() {
 										onClick={() => setResetUser(u.username)}
 									>
 										Reset password
+									</Button>
+									<Button
+										variant="outline"
+										size="sm"
+										aria-label={`Edit SSO access for ${u.username}`}
+										onClick={() => setSsoUser(u.username)}
+									>
+										Edit SSO access
 									</Button>
 									{tokensButton(u.username)}
 									{u.disabled_at ? (
@@ -264,6 +314,14 @@ export function UsersTab() {
 					/* istanbul ignore else -- @preserve */
 					if (!o) setResetUser(null);
 				}}
+			/>
+			<SsoAccessDialog
+				username={ssoUser}
+				onOpenChange={(o) => {
+					/* istanbul ignore else -- @preserve */
+					if (!o) setSsoUser(null);
+				}}
+				onSaved={refresh}
 			/>
 			{tokensUser !== null && (
 				<ApiTokensDialog
@@ -366,5 +424,103 @@ function ResetPasswordDialog({
 				</Dialog>
 			)}
 		</DirtyFormGuard>
+	);
+}
+
+function SsoAccessDialog({
+	username,
+	onOpenChange,
+	onSaved,
+}: {
+	username: string | null;
+	onOpenChange: (o: boolean) => void;
+	onSaved: () => void;
+}) {
+	const [email, setEmail] = useState("");
+	const [clientError, setClientError] = useState<string | null>(null);
+	const [serverError, setServerError] = useState<string | null>(null);
+	const [failed, setFailed] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const close = () => {
+		setEmail("");
+		setClientError(null);
+		setServerError(null);
+		setFailed(false);
+		setBusy(false);
+		onOpenChange(false);
+	};
+	const save = async () => {
+		/* istanbul ignore if -- @preserve */
+		if (!username) return;
+		const trimmed = email.trim();
+		if (trimmed !== "" && !ssoEmail.safeParse(trimmed).success) {
+			setClientError("Enter a valid email address.");
+			return;
+		}
+		setBusy(true);
+		setClientError(null);
+		setServerError(null);
+		try {
+			await api.patch(`/users/${encodeURIComponent(username)}`, {
+				sso_email: trimmed === "" ? null : trimmed.toLowerCase(),
+			});
+			onSaved();
+			close();
+		} catch (err) {
+			if (err instanceof ApiError && err.code === "network_error") {
+				setFailed(true);
+			}
+			setServerError(ssoErrorText(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<Dialog
+			open={username !== null}
+			onOpenChange={(o) => {
+				/* istanbul ignore else -- @preserve */
+				if (!o) close();
+			}}
+		>
+			<DialogContent>
+				<DialogHeader>
+					<DialogTitle>Edit SSO access for {username}</DialogTitle>
+				</DialogHeader>
+				<p className="text-sm text-muted-foreground">
+					Saving signs the user out everywhere and revokes their API tokens.
+				</p>
+				<FormField htmlFor="sso-email" label="SSO email">
+					<Input
+						id="sso-email"
+						autoComplete="off"
+						value={email}
+						onChange={(e) => setEmail(e.target.value)}
+					/>
+				</FormField>
+				{(clientError ?? serverError) && (
+					<p className="text-sm text-failure">{clientError ?? serverError}</p>
+				)}
+				<DialogFooter>
+					<Button variant="outline" onClick={close}>
+						Cancel
+					</Button>
+					{failed ? (
+						<Button
+							onClick={() => {
+								onSaved();
+								close();
+							}}
+						>
+							Reload list
+						</Button>
+					) : (
+						<Button disabled={busy} onClick={() => void save()}>
+							Save SSO access
+						</Button>
+					)}
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }

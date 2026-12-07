@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { renderApp } from "../../helpers/render";
@@ -540,6 +540,357 @@ describe("Settings › Users", () => {
 		await waitFor(() =>
 			expect(
 				screen.queryByRole("dialog", { name: "API tokens for op" }),
+			).not.toBeInTheDocument(),
+		);
+	});
+
+	it("creates a user with only an SSO email", async () => {
+		const created = vi.fn();
+		usersList();
+		server.use(
+			http.post(apiUrl("/users"), async ({ request }) => {
+				created(await request.json());
+				return HttpResponse.json({}, { status: 201 });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		expect(await screen.findByText("op")).toBeInTheDocument();
+		await user.type(screen.getByLabelText("Username"), "ssoonly");
+		await user.type(screen.getByLabelText("SSO email"), "SSO@X.io");
+		await user.click(screen.getByRole("button", { name: "Add user" }));
+		await waitFor(() =>
+			expect(created).toHaveBeenCalledWith({
+				username: "ssoonly",
+				role: "viewer",
+				sso_email: "sso@x.io",
+			}),
+		);
+	});
+
+	it("blocks the add-user submit when both password and SSO email are empty", async () => {
+		const created = vi.fn();
+		usersList();
+		server.use(
+			http.post(apiUrl("/users"), async ({ request }) => {
+				created(await request.json());
+				return HttpResponse.json({}, { status: 201 });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		expect(await screen.findByText("op")).toBeInTheDocument();
+		await user.type(screen.getByLabelText("Username"), "newop");
+		expect(screen.getByRole("button", { name: "Add user" })).toBeDisabled();
+		await user.type(screen.getByLabelText("Password"), "x");
+		await user.clear(screen.getByLabelText("Password"));
+		expect(screen.getByRole("button", { name: "Add user" })).toBeDisabled();
+		expect(created).not.toHaveBeenCalled();
+	});
+
+	it("shows linked and pending SSO badges", async () => {
+		server.use(
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({
+					data: [
+						{
+							...op,
+							username: "linked",
+							sso_email: "linked@x.io",
+							sso_linked: true,
+						},
+						{
+							...op,
+							username: "pending",
+							sso_email: "pending@x.io",
+							sso_linked: false,
+						},
+						{ ...op, username: "plain" },
+					],
+					next_cursor: null,
+				}),
+			),
+		);
+		renderApp("/settings?tab=users");
+		expect(await screen.findByText("SSO · linked")).toBeInTheDocument();
+		expect(screen.getByText("SSO · pending first sign-in")).toBeInTheDocument();
+		expect(screen.getAllByText(/SSO · /)).toHaveLength(2);
+	});
+
+	it("edits SSO access with a sign-out warning", async () => {
+		const patched = vi.fn();
+		usersList();
+		server.use(
+			http.patch(apiUrl("/users/op"), async ({ request }) => {
+				patched(await request.json());
+				return HttpResponse.json({ ...op, sso_email: "op@x.io" });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		expect(
+			await screen.findByRole("heading", { name: "Edit SSO access for op" }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				/signs the user out everywhere and revokes their API tokens/,
+			),
+		).toBeInTheDocument();
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
+		await user.click(
+			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		await waitFor(() =>
+			expect(patched).toHaveBeenCalledWith({ sso_email: "op@x.io" }),
+		);
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
+			).not.toBeInTheDocument(),
+		);
+	});
+
+	it("maps sso_email_taken to its message inside the dialog", async () => {
+		usersList();
+		server.use(
+			http.patch(apiUrl("/users/op"), () =>
+				HttpResponse.json({ error: "sso_email_taken" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		await user.type(within(dialog).getByLabelText("SSO email"), "taken@x.io");
+		await user.click(
+			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		expect(
+			await within(dialog).findByText(
+				"Another user already uses this SSO email.",
+			),
+		).toBeInTheDocument();
+		expect(
+			screen.getAllByText("Another user already uses this SSO email."),
+		).toHaveLength(1);
+	});
+
+	it("keeps client and server errors separate in the SSO dialog", async () => {
+		const patched = vi.fn();
+		usersList();
+		server.use(
+			http.patch(apiUrl("/users/op"), async ({ request }) => {
+				patched(await request.json());
+				return HttpResponse.json({ error: "sso_email_taken" }, { status: 409 });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		const field = within(dialog).getByLabelText("SSO email");
+		await user.type(field, "not-an-email");
+		await user.click(
+			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		expect(
+			await within(dialog).findByText("Enter a valid email address."),
+		).toBeInTheDocument();
+		expect(patched).not.toHaveBeenCalled();
+		await user.clear(field);
+		await user.type(field, "taken@x.io");
+		await user.click(
+			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		expect(
+			await within(dialog).findByText(
+				"Another user already uses this SSO email.",
+			),
+		).toBeInTheDocument();
+		expect(
+			within(dialog).queryByText("Enter a valid email address."),
+		).not.toBeInTheDocument();
+	});
+
+	it("sends one SSO update when confirm is clicked twice while pending", async () => {
+		let posted = 0;
+		let release!: (value: Response) => void;
+		usersList();
+		server.use(
+			http.patch(
+				apiUrl("/users/op"),
+				() =>
+					new Promise<Response>((resolve) => {
+						posted++;
+						release = resolve;
+					}),
+			),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
+		const save = within(dialog).getByRole("button", {
+			name: "Save SSO access",
+		});
+		await user.click(save);
+		await waitFor(() => expect(save).toBeDisabled());
+		await user.click(save);
+		release(HttpResponse.json({ ...op, sso_email: "op@x.io" }));
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
+			).not.toBeInTheDocument(),
+		);
+		expect(posted).toBe(1);
+	});
+
+	it("refetches the user list instead of resending after a network failure", async () => {
+		let patches = 0;
+		let gets = 0;
+		server.use(
+			http.get(apiUrl("/users"), () => {
+				gets++;
+				return HttpResponse.json({ data: [op], next_cursor: null });
+			}),
+			http.patch(apiUrl("/users/op"), () => {
+				patches++;
+				return HttpResponse.error();
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
+		await user.click(
+			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		expect(
+			await within(dialog).findByText("Something went wrong."),
+		).toBeInTheDocument();
+		const getsBefore = gets;
+		await user.click(
+			within(dialog).getByRole("button", { name: "Reload list" }),
+		);
+		await waitFor(() => expect(gets).toBeGreaterThan(getsBefore));
+		expect(patches).toBe(1);
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
+			).not.toBeInTheDocument(),
+		);
+	});
+
+	it("clears the SSO dialog field and errors on reopen", async () => {
+		usersList();
+		server.use(
+			http.patch(apiUrl("/users/op"), () =>
+				HttpResponse.json({ error: "sso_email_taken" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const first = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		await user.type(within(first).getByLabelText("SSO email"), "bad-value");
+		await user.click(
+			within(first).getByRole("button", { name: "Save SSO access" }),
+		);
+		expect(
+			await within(first).findByText("Enter a valid email address."),
+		).toBeInTheDocument();
+		await user.click(within(first).getByRole("button", { name: "Cancel" }));
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const second = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		expect(within(second).getByLabelText("SSO email")).toHaveValue("");
+		expect(
+			within(second).queryByText("Enter a valid email address."),
+		).not.toBeInTheDocument();
+		expect(
+			within(second).queryByText("Another user already uses this SSO email."),
+		).not.toBeInTheDocument();
+	});
+
+	it("removes SSO access when the field is left empty", async () => {
+		const patched = vi.fn();
+		usersList();
+		server.use(
+			http.patch(apiUrl("/users/op"), async ({ request }) => {
+				patched(await request.json());
+				return HttpResponse.json({ ...op, sso_email: null });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		await user.click(
+			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		await waitFor(() =>
+			expect(patched).toHaveBeenCalledWith({ sso_email: null }),
+		);
+	});
+
+	it("shows last_admin errors inside the SSO dialog", async () => {
+		usersList();
+		server.use(
+			http.patch(apiUrl("/users/op"), () =>
+				HttpResponse.json({ error: "last_admin" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
+		await user.click(
+			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		expect(await within(dialog).findByText("last_admin")).toBeInTheDocument();
+	});
+
+	it("closes the SSO dialog with Escape", async () => {
+		usersList();
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		await screen.findByRole("dialog", { name: "Edit SSO access for op" });
+		await user.keyboard("{Escape}");
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
 			).not.toBeInTheDocument(),
 		);
 	});

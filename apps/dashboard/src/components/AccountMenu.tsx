@@ -14,11 +14,13 @@ export function AccountMenu({
 	username,
 	role,
 	canChangePassword,
+	hasPassword,
 	onLogout,
 }: {
 	username: string;
 	role: string;
 	canChangePassword: boolean;
+	hasPassword: boolean;
 	onLogout: () => Promise<void>;
 }): JSX.Element {
 	const trigger = useRef<HTMLButtonElement>(null);
@@ -62,11 +64,16 @@ export function AccountMenu({
 						if (passwordOpen || logoutOpen) event.preventDefault();
 					}}
 				>
-					{canChangePassword && (
+					{canChangePassword && hasPassword && (
 						<DropdownMenuItem onSelect={() => setPasswordOpen(true)}>
 							<KeyRound aria-hidden="true" />
 							Change password
 						</DropdownMenuItem>
+					)}
+					{!hasPassword && (
+						<p className="px-2 py-1.5 text-xs text-muted-foreground">
+							You sign in with SSO.
+						</p>
 					)}
 					<DropdownMenuItem onSelect={() => setLogoutOpen(true)}>
 						<LogOut aria-hidden="true" />
@@ -74,7 +81,7 @@ export function AccountMenu({
 					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>
-			{canChangePassword && (
+			{canChangePassword && hasPassword && (
 				<ChangePasswordDialog
 					open={passwordOpen}
 					onOpenChange={setPasswordOpen}

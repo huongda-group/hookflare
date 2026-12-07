@@ -260,6 +260,7 @@ export function AppShell() {
 							username={me.data.username}
 							role={me.data.role}
 							canChangePassword={!projectRequired}
+							hasPassword={me.data.has_password ?? true}
 							onLogout={doLogout}
 						/>
 					</header>

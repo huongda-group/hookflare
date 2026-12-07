@@ -458,6 +458,37 @@ describe("AppShell", () => {
 			await screen.findByRole("menuitem", { name: "Change password" }),
 		).toBeInTheDocument();
 	});
+
+	it("shows SSO sign-in text without a password form for SSO users", async () => {
+		server.use(
+			http.get(apiUrl("/me"), () =>
+				HttpResponse.json({
+					...meFor("viewer"),
+					has_password: false,
+					sso_email: "viewer@example.com",
+				}),
+			),
+		);
+		const { user } = renderApp("/");
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Account: viewer@example.com, viewer",
+			}),
+		);
+		const menu = await screen.findByRole("menu");
+		expect(within(menu).getByText("You sign in with SSO.")).toBeInTheDocument();
+		expect(
+			within(menu).queryByRole("menuitem", { name: "Change password" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("keeps the password form for password users", async () => {
+		const { user } = renderApp("/", { role: "viewer" });
+		await selectAccountAction(user, "Change password");
+		expect(
+			await screen.findByRole("dialog", { name: "Change password" }),
+		).toBeInTheDocument();
+	});
 	it("hides every navigation group from an account without events.read", async () => {
 		server.use(
 			http.get(apiUrl("/me"), () =>
