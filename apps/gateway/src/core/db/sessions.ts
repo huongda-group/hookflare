@@ -1,15 +1,6 @@
-import {
-	and,
-	eq,
-	gt,
-	inArray,
-	isNotNull,
-	isNull,
-	lte,
-	ne,
-	sql,
-} from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
+import { canSignInSql } from "./credential";
 import { type Role, sessions, users } from "./schema";
 
 export const SESSION_IDLE_MS = 12 * 3600_000;
@@ -83,7 +74,7 @@ export async function findSessionActor(
 				eq(sessions.idHash, idHash),
 				gt(sessions.expiresAt, now),
 				isNull(users.disabledAt),
-				isNotNull(users.passwordHash),
+				canSignInSql,
 			),
 		)
 		.get();

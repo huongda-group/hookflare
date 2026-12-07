@@ -331,6 +331,29 @@ describe("/users/:username/tokens", () => {
 				.where(eq(apiTokens.username, username)),
 		).toEqual([]);
 	});
+
+	it("issues a token for an SSO-only user", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const username = uniqueUsername("ssoonly");
+		await deps.db.insert(users).values({
+			username,
+			role: "viewer",
+			passwordHash: null,
+			passwordChangedAt: null,
+			ssoEmail: "sso-only@x.io",
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+			disabledAt: null,
+		});
+		const res = await api.request("POST", `/users/${username}/tokens`, {
+			name: "ci",
+		});
+		expect(res.status).toBe(201);
+		const body = (await res.json()) as CreatedApiToken;
+		expect(body.username).toBe(username);
+		expect(body.token).toMatch(/^hf_/);
+	});
 	it("rejects an invalid create body with 400 and stores nothing", async () => {
 		const deps = testDeps();
 		const { api, username } = await withUser(deps);

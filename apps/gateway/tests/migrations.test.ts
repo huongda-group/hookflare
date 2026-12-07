@@ -23,6 +23,7 @@ describe("baseline migration", () => {
 	it("initializes a fresh database with a single baseline migration", () => {
 		expect(env.TEST_MIGRATIONS.map((m) => m.name)).toEqual([
 			"0000_baseline.sql",
+			"0001_old_sleepwalker.sql",
 		]);
 	});
 

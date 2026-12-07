@@ -170,6 +170,36 @@ describe("/users", () => {
 		expect(await res.json()).toEqual({ error: "self_disable" });
 	});
 
+	it("counts a bound SSO admin as a proven admin for the last-admin rule", async () => {
+		const deps = testDeps();
+		const api = await soleAdmin(deps);
+		const other = uniqueUsername("ssoadmin");
+		await deps.db.insert(users).values({
+			username: other,
+			role: "admin",
+			passwordHash: null,
+			ssoEmail: "other@x.io",
+			ssoIssuer: null,
+			ssoSubject: null,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+			disabledAt: null,
+		});
+		const blocked = await api.request("PATCH", `/users/${api.username}`, {
+			role: "viewer",
+		});
+		expect(blocked.status).toBe(409);
+		expect(await blocked.json()).toEqual({ error: "last_admin" });
+		await deps.db
+			.update(users)
+			.set({ ssoIssuer: "https://idp.example.com", ssoSubject: "sub-1" })
+			.where(eq(users.username, other));
+		const allowed = await api.request("PATCH", `/users/${api.username}`, {
+			role: "viewer",
+		});
+		expect(allowed.status).toBe(200);
+	});
+
 	it("keeps the admin's sessions after a rejected self-disable", async () => {
 		const deps = testDeps();
 		const api = await adminApp(deps, { role: "admin" });

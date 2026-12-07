@@ -1,5 +1,5 @@
 import { type AuthState, loginRequest, setupRequest } from "@hookflare/shared";
-import { isNotNull, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
@@ -7,6 +7,7 @@ import type { ZodError } from "zod";
 import type { AppBindings } from "../../app";
 import { auditInsertIfChanged } from "../../core/audit";
 import { readCappedBody } from "../../core/body";
+import { canSignInSql } from "../../core/db/credential";
 import { sessions, users } from "../../core/db/schema";
 import {
 	deleteSessionStmt,
@@ -130,14 +131,15 @@ export function setupStatements(
 						role: sql<string>`'admin'`.as("role"),
 						passwordHash: sql<string>`${a.passwordHash}`.as("password_hash"),
 						passwordChangedAt: sql<number>`${a.now}`.as("password_changed_at"),
+						ssoEmail: sql<null>`NULL`.as("sso_email"),
+						ssoIssuer: sql<null>`NULL`.as("sso_issuer"),
+						ssoSubject: sql<null>`NULL`.as("sso_subject"),
 						createdAt: sql<number>`${a.now}`.as("created_at"),
 						updatedAt: sql<number>`${a.now}`.as("updated_at"),
 						disabledAt: sql<null>`NULL`.as("disabled_at"),
 					})
 					.from(sql`(SELECT 1)`)
-					.where(
-						sql`NOT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL)`,
-					),
+					.where(sql`NOT EXISTS (SELECT 1 FROM users WHERE ${canSignInSql})`),
 			)
 			.onConflictDoUpdate({
 				target: users.username,
@@ -148,7 +150,7 @@ export function setupStatements(
 					disabledAt: sql`NULL`,
 					updatedAt: sql`excluded.updated_at`,
 				},
-				setWhere: sql`NOT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL)`,
+				setWhere: sql`NOT EXISTS (SELECT 1 FROM users WHERE ${canSignInSql})`,
 			}),
 		auditInsertIfChanged(db, {
 			actor: a.username,
@@ -180,7 +182,7 @@ export function authRoutes() {
 		const existing = await c.var.deps.db
 			.select({ username: users.username })
 			.from(users)
-			.where(isNotNull(users.passwordHash))
+			.where(canSignInSql)
 			.limit(1)
 			.get();
 		const config = turnstileConfig(c.env);

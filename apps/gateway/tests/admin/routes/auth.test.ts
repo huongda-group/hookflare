@@ -122,6 +122,26 @@ describe("GET /auth/state", () => {
 		});
 	});
 
+	it("reports setup closed when the only user is SSO-only and unbound", async () => {
+		const deps = testDeps();
+		await seedUser(deps, {
+			username: "sso-only",
+			role: "admin",
+			passwordHash: null,
+			ssoEmail: "sso-only@x.io",
+		});
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toEqual({
+			setup_required: false,
+			turnstile_site_key: null,
+		});
+		const setup = await request(deps, "POST", "/auth/setup", {
+			body: { username: "another-admin", password: PASSWORD },
+		});
+		expect(setup.status).toBe(409);
+		expect(await setup.json()).toEqual({ error: "setup_closed" });
+	});
+
 	it("reports setup closed and exposes the site key once a password exists", async () => {
 		const deps = testDeps({
 			env: testEnv({

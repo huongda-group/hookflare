@@ -1,6 +1,7 @@
-import { and, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
 import { newId } from "../ids";
+import { canSignInSql } from "./credential";
 import {
 	type ApiTokenRow,
 	apiTokens,
@@ -40,7 +41,7 @@ export async function findTokenActor(
 				isNull(apiTokens.revokedAt),
 				or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, now)),
 				isNull(users.disabledAt),
-				isNotNull(users.passwordHash),
+				canSignInSql,
 			),
 		)
 		.get();

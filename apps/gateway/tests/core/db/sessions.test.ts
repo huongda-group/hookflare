@@ -221,6 +221,39 @@ describe("purgeExpiredSessions", () => {
 	});
 });
 
+describe("findSessionActor sso", () => {
+	it("finds a session for an SSO-only user with no password", async () => {
+		const deps = clock();
+		const username = uid();
+		const idHash = uid("h");
+		await seedUser(deps, username, {
+			passwordHash: null,
+			ssoEmail: "sso-only@x.io",
+		});
+		await insertSessionStmt(deps.db, { idHash, username, now: T0 });
+
+		expect(await findSessionActor(deps.db, idHash, T0)).toEqual({
+			username,
+			role: "admin",
+			createdAt: T0,
+			lastSeenAt: T0,
+		});
+	});
+
+	it("still finds no session for a user with neither credential", async () => {
+		const deps = clock();
+		const username = uid();
+		const idHash = uid("h");
+		await seedUser(deps, username, {
+			passwordHash: null,
+			ssoEmail: null,
+		});
+		await insertSessionStmt(deps.db, { idHash, username, now: T0 });
+
+		expect(await findSessionActor(deps.db, idHash, T0)).toBeUndefined();
+	});
+});
+
 describe("cascade", () => {
 	it("removes a user's sessions when the user is deleted", async () => {
 		const deps = clock();

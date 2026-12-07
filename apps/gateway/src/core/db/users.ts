@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
+import { provenAdminSql } from "./credential";
 import { type Role, type UserRow, users } from "./schema";
 
 export async function getUser(
@@ -37,7 +38,7 @@ export function updateUserStmt(
 				eq(users.username, username),
 				stillAdmin
 					? undefined
-					: sql`(SELECT count(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL AND password_hash IS NOT NULL AND username <> ${username}) > 0`,
+					: sql`(SELECT count(*) FROM users WHERE ${provenAdminSql} AND username <> ${username}) > 0`,
 			),
 		)
 		.returning();

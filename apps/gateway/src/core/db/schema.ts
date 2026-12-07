@@ -296,11 +296,18 @@ export const users = sqliteTable(
 		role: text("role", { enum: ROLES }).notNull(),
 		passwordHash: text("password_hash"),
 		passwordChangedAt: integer("password_changed_at"),
+		ssoEmail: text("sso_email"),
+		ssoIssuer: text("sso_issuer"),
+		ssoSubject: text("sso_subject"),
 		createdAt: integer("created_at").notNull(),
 		updatedAt: integer("updated_at").notNull(),
 		disabledAt: integer("disabled_at"),
 	},
-	() => [check("users_role_check", inList("role", ROLES))],
+	(t) => [
+		check("users_role_check", inList("role", ROLES)),
+		uniqueIndex("users_sso_email_uq").on(t.ssoEmail),
+		uniqueIndex("users_sso_identity_uq").on(t.ssoIssuer, t.ssoSubject),
+	],
 );
 
 export const sessions = sqliteTable(
