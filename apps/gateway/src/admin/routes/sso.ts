@@ -32,28 +32,6 @@ type SsoErrorCode =
 	| "sso_disabled_user"
 	| "sso_identity_conflict";
 
-const bindingLocks = new Map<string, Promise<void>>();
-
-async function withBindingLock<T>(
-	email: string,
-	work: () => Promise<T>,
-): Promise<T> {
-	const pending = bindingLocks.get(email) ?? Promise.resolve();
-	let release!: () => void;
-	const gate = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	const mine = pending.then(() => gate);
-	bindingLocks.set(email, mine);
-	await pending;
-	try {
-		return await work();
-	} finally {
-		release();
-		if (bindingLocks.get(email) === mine) bindingLocks.delete(email);
-	}
-}
-
 function callbackUri(url: string): string {
 	return `${new URL(url).origin}/api/admin/v1/auth/sso/callback`;
 }
@@ -195,32 +173,30 @@ export function ssoRoutes() {
 			return succeed(resolution.user.username);
 		}
 		if (resolution.kind === "bindable") {
-			return withBindingLock(verified.email, async () => {
-				await db.batch([
-					bindSsoSubjectStmt(db, {
-						username: resolution.user.username,
-						email: verified.email,
-						issuer: config.issuer,
-						subject: verified.subject,
-						now: at,
-					}),
-				]);
-				const after = await resolveSsoUser(db, {
+			await db.batch([
+				bindSsoSubjectStmt(db, {
+					username: resolution.user.username,
+					email: verified.email,
 					issuer: config.issuer,
 					subject: verified.subject,
+					now: at,
+				}),
+			]);
+			const after = await resolveSsoUser(db, {
+				issuer: config.issuer,
+				subject: verified.subject,
+				email: verified.email,
+			});
+			if (after.kind === "bound") return succeed(after.user.username);
+			if (after.kind === "conflict") {
+				return fail("sso_identity_conflict", {
 					email: verified.email,
+					reason: "identity_conflict",
 				});
-				if (after.kind === "bound") return succeed(after.user.username);
-				if (after.kind === "conflict") {
-					return fail("sso_identity_conflict", {
-						email: verified.email,
-						reason: "identity_conflict",
-					});
-				}
-				return fail("sso_not_provisioned", {
-					email: verified.email,
-					reason: "binding_changed",
-				});
+			}
+			return fail("sso_not_provisioned", {
+				email: verified.email,
+				reason: "binding_changed",
 			});
 		}
 		if (!config.adminEmails.has(verified.email)) {
