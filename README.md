@@ -24,7 +24,7 @@ When your backend goes down, deploys, or gets overloaded, webhook providers retr
 | [Ingress](docs/sources.md) | Source authentication, provider event deduplication, and admission controls |
 | [Delivery](docs/delivery.md) | Signed, at-least-once delivery with configurable retries and recovery |
 | [Dashboard](docs/dashboard.md) | Overview, event investigation, and operator recovery |
-| [Security](docs/users.md) | Built-in login, API tokens, role-based permissions, and audit history |
+| [Security](docs/users.md) | Built-in login, optional OIDC single sign-on, API tokens, role-based permissions, and audit history |
 | [Operations](docs/operations.md) | Monitoring, alerts, archival, and backup/restore |
 
 ## How it works
@@ -132,6 +132,8 @@ pnpm exec wrangler secret put TURNSTILE_SECRET_KEY --config apps/gateway/wrangle
 ```
 
 Turnstile protects the login and onboarding forms. Both values must be set, or neither: with neither set the pages show a "Turnstile is off" notice (and `/healthz` reports it); with only one set, login and setup fail closed. If the ingress hostname differs from the admin hostname, also set `PUBLIC_BASE_URL` in `apps/gateway/wrangler.jsonc` → `vars` (e.g. `https://hooks.example.com`) so `ingress_url` in admin responses points at it.
+
+**Single sign-on (optional, OIDC).** To let dashboard users sign in with an external identity provider alongside passwords, set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and optionally `OIDC_DISPLAY_NAME` in `apps/gateway/wrangler.jsonc` → `vars`, put the client secret in with `pnpm exec wrangler secret put OIDC_CLIENT_SECRET --config apps/gateway/wrangler.jsonc`, and register the redirect URI `https://<your-worker-domain>/api/admin/v1/auth/sso/callback` at the provider. SSO is on only when the issuer, client ID, and secret are all set. To bootstrap the first admin through SSO instead of the setup form, also set `OIDC_ADMIN_EMAILS` to a comma-separated allowlist: the first listed person to sign in becomes admin, password setup closes (`409 setup_via_sso`), and the setup screen offers only SSO. Anyone can still use password login, and a provider outage only affects the SSO button. See [single sign-on](docs/sso.md) for the sign-in flow, identity rules, user administration, and recovery.
 
 **4. Deploy**
 

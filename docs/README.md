@@ -25,6 +25,7 @@ For onboarding and account management, start with [login](login.md), [profile](p
 | [profile.md](profile.md) | My account and password |
 | [users.md](users.md) | Users and permissions |
 | [api-tokens.md](api-tokens.md) | API tokens and automation |
+| [sso.md](sso.md) | Single sign-on through an OIDC provider |
 | [projects.md](projects.md) | Projects |
 | [sources.md](sources.md) | Sources and webhook ingress |
 | [destinations.md](destinations.md) | Destinations and backend protection |
