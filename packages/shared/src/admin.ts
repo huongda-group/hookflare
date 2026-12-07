@@ -325,6 +325,7 @@ export const setupRequest = z.strictObject({
 export type AuthState = {
 	setup_required: boolean;
 	turnstile_site_key: string | null;
+	sso?: { display_name: string; setup_via_sso: boolean } | null;
 };
 const graceHours = z.number().int().min(0).max(168).default(24);
 export const eventSearchQuery = z

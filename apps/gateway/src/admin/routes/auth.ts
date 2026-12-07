@@ -17,6 +17,7 @@ import {
 } from "../../core/db/sessions";
 import { getUser } from "../../core/db/users";
 import type { Db } from "../../deps";
+import { oidcConfig } from "../auth/oidc-config";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { randomToken, sha256Hex } from "../auth/secrets";
 import {
@@ -31,6 +32,7 @@ import {
 	verifyTurnstile,
 } from "../auth/turnstile";
 import { MAX_ADMIN_BODY_BYTES } from "../http";
+import { ssoRoutes } from "./sso";
 
 const decoder = new TextDecoder();
 
@@ -186,14 +188,32 @@ export function authRoutes() {
 			.limit(1)
 			.get();
 		const config = turnstileConfig(c.env);
+		const oidc = oidcConfig(c.env);
+		const sso: AuthState["sso"] =
+			oidc.mode === "on"
+				? {
+						display_name: oidc.displayName,
+						setup_via_sso: oidc.adminEmails.size > 0,
+					}
+				: null;
+		if (oidc.mode === "misconfigured") {
+			c.var.logger.warn("admin.oidc_misconfigured", {});
+		}
 		return c.json({
 			setup_required: existing === undefined,
 			turnstile_site_key: config.mode === "on" ? config.siteKey : null,
+			sso,
 		} satisfies AuthState);
 	});
 
+	routes.route("/sso", ssoRoutes());
+
 	routes.post("/setup", async (c) => {
 		if (!isSameOrigin(c)) return c.json({ error: "bad_origin" }, 403);
+		const oidc = oidcConfig(c.env);
+		if (oidc.mode === "on" && oidc.adminEmails.size > 0) {
+			return c.json({ error: "setup_via_sso" }, 409);
+		}
 		if (!(await underLimit(c))) {
 			return c.json({ error: "too_many_attempts" }, 429);
 		}

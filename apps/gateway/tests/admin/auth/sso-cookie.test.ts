@@ -77,8 +77,8 @@ describe("sso flow cookie", () => {
 		const set = await t.request("https://hooks.example.com/set");
 		const header = set.headers.get("set-cookie") ?? "";
 		const value = cookieValue(header);
-		const last = value[value.length - 1] ?? "";
-		const flipped = value.slice(0, -1) + (last === "A" ? "B" : "A");
+		const at = 10;
+		const flipped = `${value.slice(0, at)}${value[at] === "A" ? "g" : "A"}${value.slice(at + 1)}`;
 		const res = await t.request("https://hooks.example.com/read", {
 			headers: { cookie: `${SSO_COOKIE}=${flipped}` },
 		});

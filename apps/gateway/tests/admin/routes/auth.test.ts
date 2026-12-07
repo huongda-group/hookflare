@@ -109,6 +109,7 @@ describe("GET /auth/state", () => {
 		expect(await res.json()).toEqual({
 			setup_required: true,
 			turnstile_site_key: null,
+			sso: null,
 		});
 	});
 
@@ -119,6 +120,7 @@ describe("GET /auth/state", () => {
 		expect(await res.json()).toEqual({
 			setup_required: true,
 			turnstile_site_key: null,
+			sso: null,
 		});
 	});
 
@@ -134,6 +136,7 @@ describe("GET /auth/state", () => {
 		expect(await res.json()).toEqual({
 			setup_required: false,
 			turnstile_site_key: null,
+			sso: null,
 		});
 		const setup = await request(deps, "POST", "/auth/setup", {
 			body: { username: "another-admin", password: PASSWORD },
@@ -154,11 +157,100 @@ describe("GET /auth/state", () => {
 		expect(await res.json()).toEqual({
 			setup_required: false,
 			turnstile_site_key: "site-key",
+			sso: null,
 		});
+	});
+
+	it("reports sso setup details when OIDC is on", async () => {
+		const base = {
+			OIDC_ISSUER: "https://idp.example.com",
+			OIDC_CLIENT_ID: "client-1",
+			OIDC_CLIENT_SECRET: "secret-1",
+		};
+		const plain = testDeps({
+			env: testEnv({ ...base, OIDC_DISPLAY_NAME: "" }),
+		});
+		expect(await (await request(plain, "GET", "/auth/state")).json()).toEqual({
+			setup_required: true,
+			turnstile_site_key: null,
+			sso: { display_name: "SSO", setup_via_sso: false },
+		});
+		const jit = testDeps({
+			env: testEnv({ ...base, OIDC_ADMIN_EMAILS: "owner@example.com" }),
+		});
+		expect(await (await request(jit, "GET", "/auth/state")).json()).toEqual({
+			setup_required: true,
+			turnstile_site_key: null,
+			sso: { display_name: "SSO", setup_via_sso: true },
+		});
+	});
+
+	it("returns sso null on misconfiguration while start fails closed", async () => {
+		const warnings: string[] = [];
+		const warnSpy = vi
+			.spyOn(console, "warn")
+			.mockImplementation((...args: unknown[]) => {
+				warnings.push(args.map(String).join(" "));
+			});
+		try {
+			const deps = testDeps({
+				env: testEnv({ OIDC_ISSUER: "https://idp.example.com" }),
+			});
+			const state = await request(deps, "GET", "/auth/state");
+			expect(state.status).toBe(200);
+			expect(await state.json()).toEqual({
+				setup_required: true,
+				turnstile_site_key: null,
+				sso: null,
+			});
+			const start = await request(deps, "GET", "/auth/sso/start");
+			expect(start.status).toBe(500);
+			expect(
+				warnings.filter((line) => line.includes("admin.oidc_misconfigured")),
+			).toHaveLength(1);
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 });
 
 describe("POST /auth/setup", () => {
+	it("refuses password setup with 409 setup_via_sso when SSO bootstrap is on", async () => {
+		const deps = testDeps({
+			env: testEnv({
+				OIDC_ISSUER: "https://idp.example.com",
+				OIDC_CLIENT_ID: "client-1",
+				OIDC_CLIENT_SECRET: "secret-1",
+				OIDC_ADMIN_EMAILS: "owner@example.com",
+			}),
+		});
+		const res = await request(deps, "POST", "/auth/setup", {
+			body: { username: "admin", password: PASSWORD },
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "setup_via_sso" });
+		expect(await getUser(deps.db, "admin")).toBeUndefined();
+		const crossOrigin = await request(deps, "POST", "/auth/setup", {
+			body: { username: "admin", password: PASSWORD },
+			origin: "https://evil.example",
+		});
+		expect(crossOrigin.status).toBe(403);
+	});
+
+	it("lets password setup succeed when SSO is on without admin emails", async () => {
+		const deps = testDeps({
+			env: testEnv({
+				OIDC_ISSUER: "https://idp.example.com",
+				OIDC_CLIENT_ID: "client-1",
+				OIDC_CLIENT_SECRET: "secret-1",
+			}),
+		});
+		const res = await request(deps, "POST", "/auth/setup", {
+			body: { username: "admin", password: PASSWORD },
+		});
+		expect(res.status).toBe(201);
+	});
+
 	it("rejects an unknown field with 400", async () => {
 		const deps = testDeps();
 		const res = await request(deps, "POST", "/auth/setup", {
