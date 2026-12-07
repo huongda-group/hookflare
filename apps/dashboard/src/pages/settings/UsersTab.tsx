@@ -63,7 +63,7 @@ export function UsersTab() {
 	const [adding, setAdding] = useState(false);
 	const [pending, setPending] = useState<Pending | null>(null);
 	const [resetUser, setResetUser] = useState<string | null>(null);
-	const [ssoUser, setSsoUser] = useState<string | null>(null);
+	const [ssoUser, setSsoUser] = useState<User | null>(null);
 	const [tokensUser, setTokensUser] = useState<string | null>(null);
 	const tokensButton = (name: string) => (
 		<Button
@@ -220,7 +220,8 @@ export function UsersTab() {
 								{u.disabled_at !== null && <TimeText ms={u.disabled_at} />}
 								{u.sso_email ? (
 									<span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-secondary px-2 py-1 text-[11px] font-medium whitespace-nowrap text-foreground">
-										SSO · {u.sso_linked ? "linked" : "pending first sign-in"}
+										SSO · {u.sso_email} ·{" "}
+										{u.sso_linked ? "linked" : "pending first sign-in"}
 									</span>
 								) : null}
 							</span>
@@ -245,7 +246,7 @@ export function UsersTab() {
 										variant="outline"
 										size="sm"
 										aria-label={`Edit SSO access for ${u.username}`}
-										onClick={() => setSsoUser(u.username)}
+										onClick={() => setSsoUser(u)}
 									>
 										Edit SSO access
 									</Button>
@@ -315,14 +316,14 @@ export function UsersTab() {
 					if (!o) setResetUser(null);
 				}}
 			/>
-			<SsoAccessDialog
-				username={ssoUser}
-				onOpenChange={(o) => {
-					/* istanbul ignore else -- @preserve */
-					if (!o) setSsoUser(null);
-				}}
-				onSaved={refresh}
-			/>
+			{ssoUser !== null && (
+				<SsoAccessDialog
+					key={ssoUser.username}
+					user={ssoUser}
+					onClose={() => setSsoUser(null)}
+					onSaved={refresh}
+				/>
+			)}
 			{tokensUser !== null && (
 				<ApiTokensDialog
 					username={tokensUser}
@@ -428,44 +429,31 @@ function ResetPasswordDialog({
 }
 
 function SsoAccessDialog({
-	username,
-	onOpenChange,
+	user,
+	onClose,
 	onSaved,
 }: {
-	username: string | null;
-	onOpenChange: (o: boolean) => void;
+	user: User;
+	onClose: () => void;
 	onSaved: () => void;
 }) {
-	const [email, setEmail] = useState("");
+	const username = user.username;
+	const current = user.sso_email ?? null;
+	const [email, setEmail] = useState(current ?? "");
 	const [clientError, setClientError] = useState<string | null>(null);
 	const [serverError, setServerError] = useState<string | null>(null);
 	const [failed, setFailed] = useState(false);
 	const [busy, setBusy] = useState(false);
-	const close = () => {
-		setEmail("");
-		setClientError(null);
-		setServerError(null);
-		setFailed(false);
-		setBusy(false);
-		onOpenChange(false);
-	};
-	const save = async () => {
-		/* istanbul ignore if -- @preserve */
-		if (!username) return;
-		const trimmed = email.trim();
-		if (trimmed !== "" && !ssoEmail.safeParse(trimmed).success) {
-			setClientError("Enter a valid email address.");
-			return;
-		}
+	const send = async (value: string | null) => {
 		setBusy(true);
 		setClientError(null);
 		setServerError(null);
 		try {
 			await api.patch(`/users/${encodeURIComponent(username)}`, {
-				sso_email: trimmed === "" ? null : trimmed.toLowerCase(),
+				sso_email: value,
 			});
 			onSaved();
-			close();
+			onClose();
 		} catch (err) {
 			if (err instanceof ApiError && err.code === "network_error") {
 				setFailed(true);
@@ -475,12 +463,20 @@ function SsoAccessDialog({
 			setBusy(false);
 		}
 	};
+	const save = () => {
+		const trimmed = email.trim();
+		if (!ssoEmail.safeParse(trimmed).success) {
+			setClientError("Enter a valid email address.");
+			return;
+		}
+		void send(trimmed.toLowerCase());
+	};
 	return (
 		<Dialog
-			open={username !== null}
+			open
 			onOpenChange={(o) => {
 				/* istanbul ignore else -- @preserve */
-				if (!o) close();
+				if (!o) onClose();
 			}}
 		>
 			<DialogContent>
@@ -488,7 +484,8 @@ function SsoAccessDialog({
 					<DialogTitle>Edit SSO access for {username}</DialogTitle>
 				</DialogHeader>
 				<p className="text-sm text-muted-foreground">
-					Saving signs the user out everywhere and revokes their API tokens.
+					Saving or removing signs the user out everywhere and revokes their API
+					tokens.
 				</p>
 				<FormField htmlFor="sso-email" label="SSO email">
 					<Input
@@ -502,22 +499,33 @@ function SsoAccessDialog({
 					<p className="text-sm text-failure">{clientError ?? serverError}</p>
 				)}
 				<DialogFooter>
-					<Button variant="outline" onClick={close}>
+					<Button variant="outline" onClick={onClose}>
 						Cancel
 					</Button>
 					{failed ? (
 						<Button
 							onClick={() => {
 								onSaved();
-								close();
+								onClose();
 							}}
 						>
 							Reload list
 						</Button>
 					) : (
-						<Button disabled={busy} onClick={() => void save()}>
-							Save SSO access
-						</Button>
+						<>
+							{current !== null && (
+								<Button
+									variant="destructive"
+									disabled={busy}
+									onClick={() => void send(null)}
+								>
+									Remove SSO access
+								</Button>
+							)}
+							<Button disabled={busy} onClick={save}>
+								Save SSO access
+							</Button>
+						</>
 					)}
 				</DialogFooter>
 			</DialogContent>

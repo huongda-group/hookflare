@@ -610,8 +610,12 @@ describe("Settings › Users", () => {
 			),
 		);
 		renderApp("/settings?tab=users");
-		expect(await screen.findByText("SSO · linked")).toBeInTheDocument();
-		expect(screen.getByText("SSO · pending first sign-in")).toBeInTheDocument();
+		expect(
+			await screen.findByText("SSO · linked@x.io · linked"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText("SSO · pending@x.io · pending first sign-in"),
+		).toBeInTheDocument();
 		expect(screen.getAllByText(/SSO · /)).toHaveLength(2);
 	});
 
@@ -835,7 +839,7 @@ describe("Settings › Users", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("removes SSO access when the field is left empty", async () => {
+	it("refuses to save an empty SSO email and points to the remove action", async () => {
 		const patched = vi.fn();
 		usersList();
 		server.use(
@@ -851,12 +855,56 @@ describe("Settings › Users", () => {
 		const dialog = await screen.findByRole("dialog", {
 			name: "Edit SSO access for op",
 		});
+		expect(
+			within(dialog).queryByRole("button", { name: "Remove SSO access" }),
+		).not.toBeInTheDocument();
 		await user.click(
 			within(dialog).getByRole("button", { name: "Save SSO access" }),
+		);
+		expect(
+			await within(dialog).findByText("Enter a valid email address."),
+		).toBeInTheDocument();
+		expect(patched).not.toHaveBeenCalled();
+	});
+
+	it("prefills the current SSO email and removes access only through the remove action", async () => {
+		const patched = vi.fn();
+		const withSso = { ...op, sso_email: "op@x.io", sso_linked: true };
+		server.use(
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({ data: [withSso], next_cursor: null }),
+			),
+			http.patch(apiUrl("/users/op"), async ({ request }) => {
+				patched(await request.json());
+				return HttpResponse.json({ ...op, sso_email: null });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		const field = within(dialog).getByLabelText("SSO email");
+		expect(field).toHaveValue("op@x.io");
+		await user.clear(field);
+		await user.type(field, "draft@x.io");
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await user.click(
+			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+		);
+		const reopened = await screen.findByRole("dialog", {
+			name: "Edit SSO access for op",
+		});
+		expect(within(reopened).getByLabelText("SSO email")).toHaveValue("op@x.io");
+		await user.click(
+			within(reopened).getByRole("button", { name: "Remove SSO access" }),
 		);
 		await waitFor(() =>
 			expect(patched).toHaveBeenCalledWith({ sso_email: null }),
 		);
+		expect(patched).toHaveBeenCalledTimes(1);
 	});
 
 	it("shows last_admin errors inside the SSO dialog", async () => {
