@@ -753,6 +753,30 @@ describe("/users", () => {
 		expect(await auditRows(deps, target)).toEqual(before);
 	});
 
+	it("keeps the binding when a role change repeats the current sso_email", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const target = uniqueUsername("rolesso");
+		const email = await seedSsoUser(deps, target, { bound: true });
+		const token = await userSession(deps, target);
+		const res = await api.request("PATCH", `/users/${target}`, {
+			role: "operator",
+			sso_email: email,
+		});
+		expect(res.status).toBe(200);
+		expect(await res.json<User>()).toMatchObject({
+			role: "operator",
+			sso_email: email,
+			sso_linked: true,
+		});
+		const row = await getUser(deps.db, target);
+		expect(row?.ssoSubject).toBe(`sub-${target}`);
+		expect((await cookieRequest(deps, token, "GET", "/me")).status).toBe(200);
+		const actions = (await auditRows(deps, target)).map((a) => a.action);
+		expect(actions).toContain("user.role_changed");
+		expect(actions).not.toContain("user.sso_changed");
+	});
+
 	it("keeps SSO access and binding across a password reset", async () => {
 		const deps = testDeps();
 		const api = await adminApp(deps, { role: "admin" });

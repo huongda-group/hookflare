@@ -121,7 +121,7 @@ export function userRoutes() {
 		const sameSso = sso_email === undefined || sso_email === existing.ssoEmail;
 		if (sameRole && sameState && sameSso) return c.json(toUser(existing));
 		const ts = now();
-		const ssoChanged = sso_email !== undefined;
+		const ssoChanged = !sameSso;
 		const action: AuditAction = ssoChanged
 			? "user.sso_changed"
 			: disabled === true
