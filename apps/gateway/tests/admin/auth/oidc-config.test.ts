@@ -41,6 +41,7 @@ describe("oidcConfig", () => {
 				}),
 			),
 		).toEqual({ mode: "off" });
+		expect(oidcConfig(envWith({}))).toEqual({ mode: "off" });
 	});
 
 	it("is on when all three are set", () => {
@@ -89,6 +90,9 @@ describe("oidcConfig", () => {
 				JSON.stringify(vars),
 			).toEqual({ mode: "misconfigured" });
 		}
+		expect(
+			oidcConfig(envWith({ OIDC_ISSUER: "https://idp.example.com" })),
+		).toEqual({ mode: "misconfigured" });
 	});
 
 	it("defaults an empty display name to SSO and keeps a custom one", () => {
