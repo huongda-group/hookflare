@@ -330,3 +330,100 @@ describe("LoginPage", () => {
 		expect(posted).not.toHaveBeenCalled();
 	});
 });
+
+function ssoState(displayName = "Fake IdP", setupViaSso = false) {
+	server.use(
+		http.get(apiUrl("/auth/state"), () =>
+			HttpResponse.json({
+				setup_required: false,
+				turnstile_site_key: null,
+				sso: { display_name: displayName, setup_via_sso: setupViaSso },
+			}),
+		),
+	);
+}
+
+describe("LoginPage single sign-on", () => {
+	it("shows the SSO button above an or divider with the next path", async () => {
+		ssoState();
+		renderApp("/login?next=/events");
+		const link = await screen.findByRole("link", {
+			name: "Sign in with Fake IdP",
+		});
+		expect(link).toHaveAttribute(
+			"href",
+			"/api/admin/v1/auth/sso/start?next=%2Fevents",
+		);
+		const divider = screen.getByText("or");
+		expect(
+			link.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
+	it("hides the SSO button when the state has no sso key", async () => {
+		renderApp("/login");
+		await screen.findByLabelText("Username");
+		expect(
+			screen.queryByRole("link", { name: /sign in with/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it("hides the SSO button when SSO is off", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: null,
+					sso: null,
+				}),
+			),
+		);
+		renderApp("/login");
+		await screen.findByLabelText("Username");
+		expect(
+			screen.queryByRole("link", { name: /sign in with/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["sso_failed", "Single sign-on failed. Try again."],
+		[
+			"sso_unavailable",
+			"The identity provider is unavailable. Try again later.",
+		],
+		[
+			"sso_not_provisioned",
+			"This account is not allowed to sign in. Ask an admin for access.",
+		],
+		["sso_disabled_user", "This account is disabled."],
+		[
+			"sso_identity_conflict",
+			"This email is linked to a different identity. Ask an admin to reset SSO access.",
+		],
+		["bogus-code", "Single sign-on failed. Try again."],
+	])("shows the message for %s", async (code, text) => {
+		ssoState();
+		renderApp(`/login?sso_error=${code}`);
+		expect(await screen.findByText(text)).toBeInTheDocument();
+	});
+
+	it("replaces the SSO alert with the password error on a failed submit", async () => {
+		ssoState();
+		server.use(
+			http.post(apiUrl("/auth/login"), () =>
+				HttpResponse.json({ error: "invalid_credentials" }, { status: 401 }),
+			),
+		);
+		const { user } = renderApp("/login?sso_error=sso_not_provisioned");
+		const ssoText =
+			"This account is not allowed to sign in. Ask an admin for access.";
+		expect(await screen.findByText(ssoText)).toBeInTheDocument();
+		await user.type(await screen.findByLabelText("Username"), "admin");
+		await user.type(screen.getByLabelText("Password"), "wrong-password-xx");
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(
+			await screen.findByText("Invalid username or password"),
+		).toBeInTheDocument();
+		expect(screen.queryByText(ssoText)).not.toBeInTheDocument();
+	});
+});

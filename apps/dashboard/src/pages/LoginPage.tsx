@@ -1,7 +1,7 @@
 import { loginRequest } from "@hookflare/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -9,10 +9,12 @@ import { AuthLayout, focusFirstInvalidField } from "@/components/AuthLayout";
 import { FormField } from "@/components/FormField";
 import { PasswordField } from "@/components/PasswordField";
 import { FieldError } from "@/components/ProjectFormDialog";
+import { SsoButton } from "@/components/SsoButton";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { ApiError } from "@/lib/api";
 import { applyServerIssues } from "@/lib/forms";
 import { safeNext } from "@/lib/next";
@@ -21,8 +23,19 @@ import { qk } from "@/lib/queries/keys";
 
 export const loginSearch = z.object({
 	next: z.string().optional().catch(undefined),
+	sso_error: z.string().optional().catch(undefined),
 });
 export type LoginSearch = z.infer<typeof loginSearch>;
+
+const SSO_ERROR_COPY: Record<string, string> = {
+	sso_failed: "Single sign-on failed. Try again.",
+	sso_unavailable: "The identity provider is unavailable. Try again later.",
+	sso_not_provisioned:
+		"This account is not allowed to sign in. Ask an admin for access.",
+	sso_disabled_user: "This account is disabled.",
+	sso_identity_conflict:
+		"This email is linked to a different identity. Ask an admin to reset SSO access.",
+};
 
 const FIELD_IDS: Record<string, string> = {
 	username: "login-username",
@@ -32,6 +45,10 @@ const FIELD_IDS: Record<string, string> = {
 export function LoginPage({ next }: { next?: string }) {
 	const navigate = useNavigate();
 	const qc = useQueryClient();
+	const search = useSearch({ strict: false }) as { sso_error?: unknown };
+	const initialSsoError =
+		typeof search.sso_error === "string" ? search.sso_error : null;
+	const [ssoError, setSsoError] = useState<string | null>(initialSsoError);
 	const {
 		data: state,
 		isPending: authPending,
@@ -39,6 +56,10 @@ export function LoginPage({ next }: { next?: string }) {
 		refetch: refetchAuth,
 		isFetching: authRefetching,
 	} = useQuery(authStateQuery);
+	const sso = state?.sso ?? null;
+	const ssoAlert = ssoError
+		? (SSO_ERROR_COPY[ssoError] ?? SSO_ERROR_COPY.sso_failed)
+		: null;
 	const siteKey = state?.turnstile_site_key ?? null;
 	const [token, setToken] = useState<string | null>(null);
 	const [resetKey, setResetKey] = useState(0);
@@ -55,6 +76,7 @@ export function LoginPage({ next }: { next?: string }) {
 	const submit = form.handleSubmit(
 		async (values) => {
 			setError(null);
+			setSsoError(null);
 			form.clearErrors("root");
 			try {
 				await login({ ...values, turnstile_token: token ?? undefined });
@@ -99,6 +121,21 @@ export function LoginPage({ next }: { next?: string }) {
 						Retry
 					</Button>
 				</div>
+			) : null}
+			{sso ? (
+				<div className="mb-5 space-y-4">
+					<SsoButton displayName={sso.display_name} next={next ?? "/"} />
+					<div className="flex items-center gap-3">
+						<Separator className="flex-1" />
+						<span className="text-sm text-muted-foreground">or</span>
+						<Separator className="flex-1" />
+					</div>
+				</div>
+			) : null}
+			{ssoAlert ? (
+				<Alert variant="destructive" className="mb-5">
+					<AlertDescription>{ssoAlert}</AlertDescription>
+				</Alert>
 			) : null}
 			<form onSubmit={submit} className="space-y-5">
 				<FormField htmlFor="login-username" label="Username">
