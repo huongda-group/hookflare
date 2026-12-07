@@ -57,6 +57,41 @@ describe("GET /me", () => {
 			true,
 		);
 	});
+
+	it("reports password and SSO credentials", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "viewer" });
+		const passwordMe = await api.request("GET", "/me");
+		expect(await passwordMe.json()).toMatchObject({
+			has_password: true,
+			sso_email: null,
+		});
+		const username = uniqueUsername("sso");
+		const email = `${username}@example.com`;
+		await deps.db.insert(users).values({
+			username,
+			role: "viewer",
+			passwordHash: null,
+			passwordChangedAt: null,
+			ssoEmail: email,
+			ssoIssuer: null,
+			ssoSubject: null,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+			disabledAt: null,
+		});
+		const token = randomToken();
+		await insertSessionStmt(deps.db, {
+			idHash: await sha256Hex(token),
+			username,
+			now: deps.now(),
+		});
+		const ssoMe = await withCookie(deps, token);
+		expect(await ssoMe.json()).toMatchObject({
+			has_password: false,
+			sso_email: email,
+		});
+	});
 });
 
 describe("POST /me/password", () => {

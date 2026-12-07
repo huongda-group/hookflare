@@ -291,6 +291,53 @@ describe("M3 schemas", () => {
 		).toMatchObject({ username: "ops.bot", role: "operator" });
 	});
 
+	it("accepts an SSO email in place of a password", () => {
+		expect(
+			createUserRequest.parse({
+				username: "ops.bot",
+				role: "operator",
+				sso_email: " Ops@X.io ",
+			}),
+		).toMatchObject({ sso_email: "ops@x.io" });
+		expect(
+			createUserRequest.parse({
+				username: "ops.bot",
+				role: "operator",
+				password: "pässwörd 12345",
+				sso_email: "ops@x.io",
+			}),
+		).toMatchObject({ sso_email: "ops@x.io" });
+	});
+
+	it("requires a password or an SSO email with the issue on password", () => {
+		const missing = createUserRequest.safeParse({
+			username: "ops.bot",
+			role: "operator",
+		});
+		expect(missing.success).toBe(false);
+		if (!missing.success) {
+			expect(missing.error.issues).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ path: ["password"] }),
+				]),
+			);
+		}
+	});
+
+	it("rejects overlong and non-email SSO emails", () => {
+		const base = { username: "ops.bot", role: "operator" } as const;
+		expect(
+			createUserRequest.safeParse({
+				...base,
+				sso_email: `${"a".repeat(250)}@x.io`,
+			}).success,
+		).toBe(false);
+		expect(
+			createUserRequest.safeParse({ ...base, sso_email: "not-an-email" })
+				.success,
+		).toBe(false);
+	});
+
 	it("rejects an email where a username is required", () => {
 		expect(
 			createUserRequest.safeParse({ username: "svc:legacy", role: "operator" })
@@ -639,7 +686,7 @@ describe("failuresQuery", () => {
 });
 
 describe("patchUserRequest", () => {
-	it("requires role or disabled", () => {
+	it("requires role, disabled, or SSO email", () => {
 		expect(patchUserRequest.safeParse({}).success).toBe(false);
 		expect(patchUserRequest.parse({ role: "viewer" })).toEqual({
 			role: "viewer",
@@ -647,6 +694,15 @@ describe("patchUserRequest", () => {
 		expect(patchUserRequest.parse({ disabled: true })).toEqual({
 			disabled: true,
 		});
+		expect(patchUserRequest.parse({ sso_email: "A@X.io" })).toEqual({
+			sso_email: "a@x.io",
+		});
+		expect(patchUserRequest.parse({ sso_email: null })).toEqual({
+			sso_email: null,
+		});
+		expect(patchUserRequest.safeParse({ sso_email: "bad" }).success).toBe(
+			false,
+		);
 	});
 });
 

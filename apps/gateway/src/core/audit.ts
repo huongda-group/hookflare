@@ -24,6 +24,7 @@ export type AuditAction =
 	| "user.enabled"
 	| "user.password_reset"
 	| "user.password_changed"
+	| "user.sso_changed"
 	| "api_token.created"
 	| "api_token.revoked"
 	| "settings.updated"

@@ -32,6 +32,8 @@ export function meFor(role: Role): Me {
 		role,
 		permissions: BY_ROLE[role],
 		project_required: false,
+		has_password: true,
+		sso_email: null,
 	};
 }
 

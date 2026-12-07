@@ -311,6 +311,7 @@ export const password = z
 	.string()
 	.min(PASSWORD_MIN_LENGTH)
 	.max(PASSWORD_MAX_LENGTH);
+export const ssoEmail = z.string().trim().toLowerCase().email().max(254);
 
 export const loginRequest = z.strictObject({
 	username: z.string().trim().toLowerCase().min(1).max(254),
@@ -397,21 +398,34 @@ export const rotateDestinationSecretRequest = z.strictObject({
 
 export const operateRequest = z.strictObject({ ...optionalReason });
 
-export const createUserRequest = z.strictObject({
-	username,
-	role: z.enum(ROLES),
-	password,
-	...optionalReason,
-});
+export const createUserRequest = z
+	.strictObject({
+		username,
+		role: z.enum(ROLES),
+		password: password.optional(),
+		sso_email: ssoEmail.optional(),
+		...optionalReason,
+	})
+	.refine((v) => v.password !== undefined || v.sso_email !== undefined, {
+		path: ["password"],
+		message: "password or sso_email is required",
+	});
 export const patchUserRequest = z
 	.strictObject({
 		role: z.enum(ROLES).optional(),
 		disabled: z.boolean().optional(),
+		sso_email: ssoEmail.nullable().optional(),
 		...optionalReason,
 	})
-	.refine((v) => v.role !== undefined || v.disabled !== undefined, {
-		message: "role or disabled is required",
-	});
+	.refine(
+		(v) =>
+			v.role !== undefined ||
+			v.disabled !== undefined ||
+			v.sso_email !== undefined,
+		{
+			message: "role, disabled, or sso_email is required",
+		},
+	);
 export const resetPasswordRequest = z.strictObject({
 	password,
 	...optionalReason,
@@ -484,12 +498,16 @@ export type User = {
 	updated_at: number;
 	disabled_at: number | null;
 	has_password: boolean;
+	sso_email: string | null;
+	sso_linked: boolean;
 };
 export type Me = {
 	username: string;
 	role: Role;
 	permissions: Permission[];
 	project_required: boolean;
+	has_password: boolean;
+	sso_email: string | null;
 };
 export type ApiToken = {
 	id: string;

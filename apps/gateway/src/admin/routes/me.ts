@@ -16,11 +16,16 @@ export function meRoutes() {
 	routes.get("/", async (c) => {
 		const actor = c.var.actor;
 		if (!actor) return c.json({ error: "forbidden" }, 403);
+		const existing = await getUser(c.var.deps.db, actor.username);
+		/* istanbul ignore next */
+		if (!existing) return c.json({ error: "unauthorized" }, 401);
 		return c.json({
 			username: actor.username,
 			role: actor.role,
 			permissions: permissionsOf(actor.role),
 			project_required: !(await hasProject(c.var.deps.db)),
+			has_password: existing.passwordHash !== null,
+			sso_email: existing.ssoEmail,
 		} satisfies Me);
 	});
 

@@ -26,17 +26,34 @@ export async function listUsers(
 export function updateUserStmt(
 	db: Db,
 	username: string,
-	set: { role?: Role; disabledAt?: number | null; updatedAt: number },
+	set: {
+		role?: Role;
+		disabledAt?: number | null;
+		updatedAt: number;
+		ssoEmail?: string | null;
+		ssoIssuer?: null;
+		ssoSubject?: null;
+	},
+	existing: Pick<
+		UserRow,
+		"role" | "disabledAt" | "passwordHash" | "ssoSubject"
+	>,
 ) {
-	const stillAdmin =
+	const staysEnabledAdmin =
 		(set.role === undefined || set.role === "admin") && set.disabledAt == null;
+	const losesSsoProof =
+		set.ssoEmail !== undefined &&
+		existing.role === "admin" &&
+		existing.disabledAt === null &&
+		existing.passwordHash === null &&
+		existing.ssoSubject !== null;
 	return db
 		.update(users)
 		.set(set)
 		.where(
 			and(
 				eq(users.username, username),
-				stillAdmin
+				staysEnabledAdmin && !losesSsoProof
 					? undefined
 					: sql`(SELECT count(*) FROM users WHERE ${provenAdminSql} AND username <> ${username}) > 0`,
 			),

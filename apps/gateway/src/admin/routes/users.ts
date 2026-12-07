@@ -6,7 +6,7 @@ import {
 	resetPasswordRequest,
 	type User,
 } from "@hookflare/shared";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppBindings } from "../../app";
 import { type AuditAction, auditInsertIfChanged } from "../../core/audit";
@@ -16,7 +16,7 @@ import {
 } from "../../core/db/api-tokens";
 import { isUniqueViolation } from "../../core/db/errors";
 import type { UserRow } from "../../core/db/schema";
-import { users } from "../../core/db/schema";
+import { apiTokens, sessions, users } from "../../core/db/schema";
 import { deleteUserSessionsStmt } from "../../core/db/sessions";
 import { getUser, listUsers, updateUserStmt } from "../../core/db/users";
 import { hashPassword } from "../auth/password";
@@ -32,6 +32,8 @@ function toUser(r: UserRow): User {
 		updated_at: r.updatedAt,
 		disabled_at: r.disabledAt,
 		has_password: r.passwordHash !== null,
+		sso_email: r.ssoEmail,
+		sso_linked: r.ssoSubject !== null,
 	};
 }
 
@@ -62,16 +64,17 @@ export function userRoutes() {
 		const { db, now } = c.var.deps;
 		const ts = now();
 		const { reason, ...v } = body.value;
-		if (v.password === v.username) {
+		if (v.password !== undefined && v.password === v.username) {
 			return c.json({ error: "password_equals_username" }, 400);
 		}
-		const passwordHash = await hashPassword(v.password);
+		const passwordHash =
+			v.password === undefined ? null : await hashPassword(v.password);
 		const row: UserRow = {
 			username: v.username,
 			role: v.role,
 			passwordHash,
-			passwordChangedAt: ts,
-			ssoEmail: null,
+			passwordChangedAt: v.password === undefined ? null : ts,
+			ssoEmail: v.sso_email ?? null,
 			ssoIssuer: null,
 			ssoSubject: null,
 			createdAt: ts,
@@ -90,8 +93,13 @@ export function userRoutes() {
 				}),
 			]);
 		} catch (err) {
-			if (isUniqueViolation(err)) return c.json({ error: "user_exists" }, 409);
-			throw err;
+			if (!isUniqueViolation(err)) throw err;
+			const cause = err as { message?: unknown; cause?: unknown };
+			const haystack = `${String(cause.message)} ${String(cause.cause)}`;
+			if (haystack.includes("users.sso_email")) {
+				return c.json({ error: "sso_email_taken" }, 409);
+			}
+			return c.json({ error: "user_exists" }, 409);
 		}
 		return c.json(toUser(row), 201);
 	});
@@ -103,17 +111,20 @@ export function userRoutes() {
 		const username = c.req.param("username").trim().toLowerCase();
 		const existing = await getUser(db, username);
 		if (!existing) return c.json({ error: "not_found" }, 404);
-		const { role, disabled, reason } = body.value;
+		const { role, disabled, sso_email, reason } = body.value;
 		if (disabled === true && username === c.var.actor?.username) {
 			return c.json({ error: "self_disable" }, 409);
 		}
 		const sameRole = role === undefined || role === existing.role;
 		const sameState =
 			disabled === undefined || disabled === (existing.disabledAt !== null);
-		if (sameRole && sameState) return c.json(toUser(existing));
+		const sameSso = sso_email === undefined || sso_email === existing.ssoEmail;
+		if (sameRole && sameState && sameSso) return c.json(toUser(existing));
 		const ts = now();
-		const action: AuditAction =
-			disabled === true
+		const ssoChanged = sso_email !== undefined;
+		const action: AuditAction = ssoChanged
+			? "user.sso_changed"
+			: disabled === true
 				? "user.disabled"
 				: disabled === false
 					? "user.enabled"
@@ -121,9 +132,12 @@ export function userRoutes() {
 		const set = {
 			...(role !== undefined ? { role } : {}),
 			...(disabled !== undefined ? { disabledAt: disabled ? ts : null } : {}),
+			...(ssoChanged
+				? { ssoEmail: sso_email, ssoIssuer: null, ssoSubject: null }
+				: {}),
 			updatedAt: ts,
 		};
-		const update = updateUserStmt(db, username, set);
+		const update = updateUserStmt(db, username, set, existing);
 		const actor = c.var.actor?.username ?? /* istanbul ignore next */ "";
 		const audit = auditInsertIfChanged(db, {
 			actor,
@@ -136,21 +150,57 @@ export function userRoutes() {
 					? { role: { from: existing.role, to: role } }
 					: {}),
 				...(disabled !== undefined ? { disabled } : {}),
+				...(ssoChanged
+					? { sso_email: { from: existing.ssoEmail, to: sso_email } }
+					: {}),
 			},
 			at: ts,
 		});
-		const [[row]] = await db.batch([
-			update,
-			audit,
-			...(disabled === true
-				? revokeDisabledUserApiTokensStmts(db, {
-						username,
-						now: ts,
-						actor,
-						reason: reason ?? null,
-					})
-				: []),
-		]);
+		const ssoApplied =
+			sso_email === null
+				? sql`sso_email IS NULL`
+				: sql`sso_email = ${sso_email}`;
+		let rows: UserRow[];
+		try {
+			[rows] = await db.batch([
+				update,
+				audit,
+				...(disabled === true
+					? revokeDisabledUserApiTokensStmts(db, {
+							username,
+							now: ts,
+							actor,
+							reason: reason ?? null,
+						})
+					: []),
+				...(ssoChanged
+					? [
+							db
+								.delete(sessions)
+								.where(
+									and(
+										eq(sessions.username, username),
+										sql`EXISTS (SELECT 1 FROM users WHERE username = ${username} AND ${ssoApplied} AND sso_issuer IS NULL AND sso_subject IS NULL)`,
+									),
+								),
+							db
+								.update(apiTokens)
+								.set({ revokedAt: ts })
+								.where(
+									and(
+										eq(apiTokens.username, username),
+										isNull(apiTokens.revokedAt),
+										sql`EXISTS (SELECT 1 FROM users WHERE username = ${username} AND ${ssoApplied} AND sso_issuer IS NULL AND sso_subject IS NULL)`,
+									),
+								),
+						]
+					: []),
+			]);
+		} catch (err) {
+			if (!isUniqueViolation(err)) throw err;
+			return c.json({ error: "sso_email_taken" }, 409);
+		}
+		const [row] = rows;
 		if (!row) return c.json({ error: "last_admin" }, 409);
 		if (disabled === true) {
 			await db.batch([deleteUserSessionsStmt(db, username)]);
