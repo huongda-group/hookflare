@@ -42,6 +42,10 @@ function parseAdminEmails(raw: string): ReadonlySet<string> {
 	return out;
 }
 
+export function oidcAdminEmails(env: AppEnv): ReadonlySet<string> {
+	return parseAdminEmails(env.OIDC_ADMIN_EMAILS ?? "");
+}
+
 export function oidcConfig(env: AppEnv): OidcConfig {
 	const issuer = env.OIDC_ISSUER ?? "";
 	const clientId = env.OIDC_CLIENT_ID ?? "";
@@ -54,7 +58,7 @@ export function oidcConfig(env: AppEnv): OidcConfig {
 		return { mode: "misconfigured" };
 	if (!isAllowedOidcUrl(issuer)) return { mode: "misconfigured" };
 	const displayRaw = (env.OIDC_DISPLAY_NAME ?? "").trim();
-	const adminEmails = parseAdminEmails(env.OIDC_ADMIN_EMAILS ?? "");
+	const adminEmails = oidcAdminEmails(env);
 	return {
 		mode: "on",
 		issuer,

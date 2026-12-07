@@ -238,6 +238,32 @@ describe("SetupPage", () => {
 		await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
 	});
 
+	it("keeps the page and explains a setup refused for SSO bootstrap", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: true,
+					turnstile_site_key: null,
+					sso: null,
+				}),
+			),
+			http.post(apiUrl("/auth/setup"), () =>
+				HttpResponse.json({ error: "setup_via_sso" }, { status: 409 }),
+			),
+		);
+		const { user, router } = renderApp("/setup");
+		await fill(user);
+		await user.click(
+			screen.getByRole("button", { name: "Create admin account" }),
+		);
+		expect(
+			await screen.findByText(
+				"Setup runs through SSO, but SSO is not configured correctly. Check the OIDC settings.",
+			),
+		).toBeInTheDocument();
+		expect(router.state.location.pathname).toBe("/setup");
+	});
+
 	it("navigates home after a successful setup", async () => {
 		let open = true;
 		server.use(

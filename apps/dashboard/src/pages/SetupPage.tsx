@@ -79,7 +79,11 @@ export function SetupPage() {
 			} catch (err) {
 				setToken(null);
 				setResetKey((k) => k + 1);
-				if (err instanceof ApiError && err.status === 409) {
+				if (err instanceof ApiError && err.code === "setup_via_sso") {
+					setError(
+						"Setup runs through SSO, but SSO is not configured correctly. Check the OIDC settings.",
+					);
+				} else if (err instanceof ApiError && err.status === 409) {
 					await qc.invalidateQueries({ queryKey: qk.authState });
 					await navigate({ to: "/login" });
 				} else if (err instanceof ApiError && err.status === 429) {

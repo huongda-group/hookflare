@@ -17,7 +17,7 @@ import {
 } from "../../core/db/sessions";
 import { getUser } from "../../core/db/users";
 import type { Db } from "../../deps";
-import { oidcConfig } from "../auth/oidc-config";
+import { oidcAdminEmails, oidcConfig } from "../auth/oidc-config";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { randomToken, sha256Hex } from "../auth/secrets";
 import {
@@ -210,8 +210,7 @@ export function authRoutes() {
 
 	routes.post("/setup", async (c) => {
 		if (!isSameOrigin(c)) return c.json({ error: "bad_origin" }, 403);
-		const oidc = oidcConfig(c.env);
-		if (oidc.mode === "on" && oidc.adminEmails.size > 0) {
+		if (oidcAdminEmails(c.env).size > 0) {
 			return c.json({ error: "setup_via_sso" }, 409);
 		}
 		if (!(await underLimit(c))) {

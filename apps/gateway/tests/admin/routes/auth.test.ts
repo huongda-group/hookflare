@@ -237,6 +237,32 @@ describe("POST /auth/setup", () => {
 		expect(crossOrigin.status).toBe(403);
 	});
 
+	it("refuses password setup when admin emails are set but OIDC is misconfigured", async () => {
+		const deps = testDeps({
+			env: testEnv({
+				OIDC_ISSUER: "https://idp.example.com",
+				OIDC_CLIENT_ID: "client-1",
+				OIDC_ADMIN_EMAILS: "owner@example.com",
+			}),
+		});
+		const res = await request(deps, "POST", "/auth/setup", {
+			body: { username: "admin", password: PASSWORD },
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "setup_via_sso" });
+		expect(await getUser(deps.db, "admin")).toBeUndefined();
+	});
+
+	it("lets password setup succeed when OIDC is off and admin emails hold no valid entry", async () => {
+		const deps = testDeps({
+			env: testEnv({ OIDC_ADMIN_EMAILS: " , not-an-email" }),
+		});
+		const res = await request(deps, "POST", "/auth/setup", {
+			body: { username: "admin", password: PASSWORD },
+		});
+		expect(res.status).toBe(201);
+	});
+
 	it("lets password setup succeed when SSO is on without admin emails", async () => {
 		const deps = testDeps({
 			env: testEnv({
