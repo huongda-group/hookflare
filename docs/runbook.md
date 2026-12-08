@@ -175,7 +175,15 @@ Start with `/healthz`, the latest deploy record, and `pnpm exec wrangler tail --
 
 If any admin session/token works, reset the target password or correct their role or disabled state in Settings → Users, and fix SSO providers and their email allowlists in Settings → SSO. Admin password resets, removing an address from an allowlist, disabling or deleting a provider, and Unlink SSO in Settings → Users revoke the affected users' sessions and API tokens; reissue automation credentials deliberately. Unlinking or deleting a provider unbinds the old identity, and only enabled admins with a password or live SSO access count toward the last-admin rule, so the dashboard refuses a change that would leave no admin able to sign in.
 
-If the provider is temporarily down, password users keep working and SSO users wait; do not reconfigure anything.
+If the provider is temporarily down, password users keep working and SSO users wait; do not reconfigure anything. While Require SSO sign-in is on, password users cannot sign in either.
+
+**Break-glass when SSO-only mode locks everyone out (verify on staging in drill).** If Require SSO sign-in is on and the identity provider is unusable, delete the setting row so password login is allowed again, then reset an admin password with the script below. Sessions and API tokens revoked when the mode was turned on stay revoked.
+
+```bash
+pnpm exec wrangler d1 execute DB --remote --config apps/gateway/wrangler.jsonc --command "DELETE FROM settings WHERE key = 'password_login'"
+```
+
+Use `wrangler.staging.jsonc` for staging. A missing row means password login is allowed.
 
 If no admin can sign in, write a password hash onto an admin row through a SQL file, then sign in with the password and fix providers in the dashboard. Record a recovery point, keep the Worker URL private until the new admin exists, and complete setup before exposing the URL. Prefer a throwaway password and rotate it right after recovery. The script below writes the statement to a file in the project's PBKDF2-SHA256 format, so the hash's `$` separators never pass through a shell; replace the arguments:
 
