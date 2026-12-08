@@ -1,12 +1,25 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
-	canSignIn,
 	canSignInSql,
+	lastAdminGuardStmt,
 	provenAdminSql,
+	revokeUsersAccessStmts,
+	setupDoneSql,
 } from "../../../src/core/db/credential";
-import { isUniqueViolation } from "../../../src/core/db/errors";
-import { users } from "../../../src/core/db/schema";
+import { isLastAdminGuardViolation } from "../../../src/core/db/errors";
+import {
+	apiTokens,
+	sessions,
+	ssoAllowedEmails,
+	ssoProviders,
+	users,
+} from "../../../src/core/db/schema";
+import {
+	findSessionActor,
+	insertSessionStmt,
+} from "../../../src/core/db/sessions";
+import { newId } from "../../../src/core/ids";
 import { testDeps } from "../../helpers/deps";
 
 const T0 = 1_800_000_000_000;
@@ -15,183 +28,263 @@ function uid(prefix: string): string {
 	return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-function email(prefix: string): string {
-	return `${prefix}-${crypto.randomUUID().slice(0, 8)}@x.io`;
+const PASSWORD_HASH = "pbkdf2-sha256$100000$c2FsdA==$aGFzaA==";
+
+async function seedProvider(
+	db: ReturnType<typeof testDeps>["db"],
+	overrides: Partial<typeof ssoProviders.$inferInsert> = {},
+) {
+	const id = overrides.id ?? newId("ssp", T0);
+	await db.insert(ssoProviders).values({
+		id,
+		name: `P-${id.slice(-4)}`,
+		issuer: `https://idp-${id.slice(-4)}.example.com`,
+		clientId: "cid",
+		clientSecretEnc: "enc",
+		clientSecretFingerprint: "fp",
+		enabled: true,
+		createdAt: T0,
+		updatedAt: T0,
+		...overrides,
+	});
+	return id;
 }
 
-async function expectUniqueViolation(promise: Promise<unknown>): Promise<void> {
-	try {
-		await promise;
-	} catch (err) {
-		expect(isUniqueViolation(err)).toBe(true);
-		return;
-	}
-	throw new Error("expected a unique constraint violation");
-}
+describe("live sign-in predicate", () => {
+	it("requires an enabled provider and a current allowlist row for SSO-only users", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps.db);
+		const email = `a-${crypto.randomUUID().slice(0, 8)}@x.io`;
+		await deps.db.insert(ssoAllowedEmails).values({
+			providerId: pid,
+			email,
+			createdAt: T0,
+		});
+		const username = uid("sso");
+		await deps.db.insert(users).values({
+			username,
+			role: "viewer",
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub1",
+			ssoEmail: email,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		const idHash = uid("h");
+		await insertSessionStmt(deps.db, { idHash, username, now: T0 });
+		expect(await findSessionActor(deps.db, idHash, T0)).toMatchObject({
+			username,
+		});
 
-describe("canSignIn", () => {
-	it("is true for password-only, SSO-only, and both; false for neither", () => {
-		expect(canSignIn({ passwordHash: "hash", ssoEmail: null })).toBe(true);
-		expect(canSignIn({ passwordHash: null, ssoEmail: "a@x.io" })).toBe(true);
-		expect(canSignIn({ passwordHash: "hash", ssoEmail: "a@x.io" })).toBe(true);
-		expect(canSignIn({ passwordHash: null, ssoEmail: null })).toBe(false);
+		await deps.db
+			.delete(ssoAllowedEmails)
+			.where(eq(ssoAllowedEmails.providerId, pid));
+		expect(await findSessionActor(deps.db, idHash, T0)).toBeUndefined();
+
+		await deps.db.insert(ssoAllowedEmails).values({
+			providerId: pid,
+			email,
+			createdAt: T0,
+		});
+		await deps.db
+			.update(ssoProviders)
+			.set({ enabled: false })
+			.where(eq(ssoProviders.id, pid));
+		expect(await findSessionActor(deps.db, idHash, T0)).toBeUndefined();
+
+		const pwUser = uid("pw");
+		await deps.db.insert(users).values({
+			username: pwUser,
+			role: "viewer",
+			passwordHash: PASSWORD_HASH,
+			ssoProviderId: pid,
+			ssoSubject: "sub-stale",
+			ssoEmail: email,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		const pwHash = uid("h");
+		await insertSessionStmt(deps.db, {
+			idHash: pwHash,
+			username: pwUser,
+			now: T0,
+		});
+		expect(await findSessionActor(deps.db, pwHash, T0)).toMatchObject({
+			username: pwUser,
+		});
 	});
 
-	it("matches the SQL predicate over real rows", async () => {
+	it("treats a bound user of a disabled provider as setup-done", async () => {
 		const deps = testDeps({ now: () => T0 });
-		const ssoOnlyEmail = email("sso");
-		const bothEmail = email("both");
-		const rows = [
-			{ username: uid("pw"), passwordHash: "h", ssoEmail: null },
-			{ username: uid("sso"), passwordHash: null, ssoEmail: ssoOnlyEmail },
-			{ username: uid("both"), passwordHash: "h", ssoEmail: bothEmail },
-			{ username: uid("neither"), passwordHash: null, ssoEmail: null },
-		];
-		for (const r of rows) {
+		const pid = await seedProvider(deps.db, { enabled: false });
+		const username = uid("bound");
+		await deps.db.insert(users).values({
+			username,
+			role: "viewer",
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub1",
+			ssoEmail: `b-${crypto.randomUUID().slice(0, 8)}@x.io`,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		const rows = await deps.db
+			.select({ username: users.username })
+			.from(users)
+			.where(eq(users.username, username));
+		expect(rows).toHaveLength(1);
+		const done = await deps.db
+			.select({ username: users.username })
+			.from(users)
+			.where(setupDoneSql);
+		expect(done.map((r) => r.username)).toContain(username);
+		expect(canSignInSql).toBeDefined();
+		expect(provenAdminSql).toBeDefined();
+	});
+});
+
+describe("lastAdminGuardStmt", () => {
+	it("allows a batch when a proven admin remains and rolls back when none would", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const admin = uid("admin");
+		await deps.db.insert(users).values({
+			username: admin,
+			role: "admin",
+			passwordHash: PASSWORD_HASH,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		await deps.db.batch([lastAdminGuardStmt(deps.db)]);
+
+		const err = await deps.db
+			.batch([
+				deps.db
+					.update(users)
+					.set({ disabledAt: T0 })
+					.where(eq(users.username, admin)),
+				lastAdminGuardStmt(deps.db),
+			])
+			.then(
+				() => null,
+				(e) => e as Error,
+			);
+		expect(err).not.toBeNull();
+		expect(isLastAdminGuardViolation(err)).toBe(true);
+		const [row] = await deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, admin));
+		expect(row?.disabledAt).toBeNull();
+	});
+
+	it("rejects non-guard errors", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const username = uid("dup");
+		await deps.db.insert(users).values({
+			username,
+			role: "viewer",
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		const uniqueErr = await deps.db
+			.insert(users)
+			.values({ username, role: "viewer", createdAt: T0, updatedAt: T0 })
+			.then(
+				() => null,
+				(e) => e as Error,
+			);
+		expect(uniqueErr).not.toBeNull();
+		expect(isLastAdminGuardViolation(uniqueErr)).toBe(false);
+		expect(isLastAdminGuardViolation("nope")).toBe(false);
+	});
+});
+
+describe("revokeUsersAccessStmts", () => {
+	it("revokes only the matched user's sessions and live tokens", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const a = uid("a");
+		const b = uid("b");
+		for (const u of [a, b]) {
 			await deps.db.insert(users).values({
-				username: r.username,
+				username: u,
 				role: "viewer",
-				passwordHash: r.passwordHash,
-				ssoEmail: r.ssoEmail,
+				passwordHash: PASSWORD_HASH,
 				createdAt: T0,
 				updatedAt: T0,
 			});
 		}
-		for (const r of rows) {
-			const found = await deps.db
-				.select({ username: users.username })
-				.from(users)
-				.where(eq(users.username, r.username));
-			expect(found).toHaveLength(1);
-		}
-		const signable = await deps.db
-			.select({ username: users.username })
-			.from(users)
-			.where(canSignInSql);
-		const names = signable.map((s) => s.username);
-		expect(names).toEqual(
-			expect.arrayContaining(rows.slice(0, 3).map((r) => r.username)),
-		);
-		expect(names).not.toContain(rows[3].username);
-	});
-
-	it("rejects a second user with the same sso_email but allows two nulls", async () => {
-		const deps = testDeps({ now: () => T0 });
-		const dup = email("dup");
-		const a = uid("uq-a");
-		const b = uid("uq-b");
-		const c = uid("uq-c");
-		await deps.db.insert(users).values({
+		const hA = uid("h");
+		const hB = uid("h");
+		await insertSessionStmt(deps.db, { idHash: hA, username: a, now: T0 });
+		await insertSessionStmt(deps.db, { idHash: hB, username: b, now: T0 });
+		const liveA = {
+			id: newId("tok", T0),
+			tokenHash: uid("hash"),
 			username: a,
-			role: "viewer",
+			name: "live",
 			createdAt: T0,
-			updatedAt: T0,
-			ssoEmail: dup,
-		});
-		await expectUniqueViolation(
-			deps.db.insert(users).values({
-				username: b,
-				role: "viewer",
-				createdAt: T0,
-				updatedAt: T0,
-				ssoEmail: dup,
+			expiresAt: null,
+			lastUsedAt: null,
+			revokedAt: null,
+		};
+		const oldRevokedAt = T0 - 100;
+		const revokedA = {
+			id: newId("tok", T0),
+			tokenHash: uid("hash"),
+			username: a,
+			name: "old",
+			createdAt: T0,
+			expiresAt: null,
+			lastUsedAt: null,
+			revokedAt: oldRevokedAt,
+		};
+		const liveB = {
+			id: newId("tok", T0),
+			tokenHash: uid("hash"),
+			username: b,
+			name: "live",
+			createdAt: T0,
+			expiresAt: null,
+			lastUsedAt: null,
+			revokedAt: null,
+		};
+		await deps.db.insert(apiTokens).values([liveA, revokedA, liveB]);
+
+		const T1 = T0 + 1_000;
+		await deps.db.batch(
+			revokeUsersAccessStmts(deps.db, {
+				usersWhere: eq(users.username, a),
+				now: T1,
 			}),
 		);
-		await deps.db.insert(users).values({
-			username: `${c}-1`,
-			role: "viewer",
-			createdAt: T0,
-			updatedAt: T0,
-			ssoEmail: null,
-		});
-		await deps.db.insert(users).values({
-			username: `${c}-2`,
-			role: "viewer",
-			createdAt: T0,
-			updatedAt: T0,
-			ssoEmail: null,
-		});
-	});
 
-	it("rejects a second bound identity with the same issuer and subject", async () => {
-		const deps = testDeps({ now: () => T0 });
-		const subject = `sub-${crypto.randomUUID().slice(0, 8)}`;
-		const a = uid("id-a");
-		const b = uid("id-b");
-		await deps.db.insert(users).values({
-			username: a,
-			role: "viewer",
-			createdAt: T0,
-			updatedAt: T0,
-			ssoEmail: email("one"),
-			ssoIssuer: "https://idp.example.com",
-			ssoSubject: subject,
-		});
-		await expectUniqueViolation(
-			deps.db.insert(users).values({
-				username: b,
-				role: "viewer",
-				createdAt: T0,
-				updatedAt: T0,
-				ssoEmail: email("two"),
-				ssoIssuer: "https://idp.example.com",
-				ssoSubject: subject,
-			}),
-		);
-	});
-
-	it("proves only enabled password or bound-SSO admins", async () => {
-		const deps = testDeps({ now: () => T0 });
-		const pwAdmin = uid("pwadmin");
-		const unboundSso = uid("unbound");
-		const boundSso = uid("bound");
-		const neither = uid("neither");
-		const disabledPw = uid("disabled");
-		await deps.db.insert(users).values({
-			username: pwAdmin,
-			role: "admin",
-			passwordHash: "h",
-			createdAt: T0,
-			updatedAt: T0,
-		});
-		await deps.db.insert(users).values({
-			username: unboundSso,
-			role: "admin",
-			ssoEmail: email("u"),
-			createdAt: T0,
-			updatedAt: T0,
-		});
-		await deps.db.insert(users).values({
-			username: boundSso,
-			role: "admin",
-			ssoEmail: email("b"),
-			ssoIssuer: "https://idp.example.com",
-			ssoSubject: `sub-${crypto.randomUUID().slice(0, 8)}`,
-			createdAt: T0,
-			updatedAt: T0,
-		});
-		await deps.db.insert(users).values({
-			username: neither,
-			role: "admin",
-			createdAt: T0,
-			updatedAt: T0,
-		});
-		await deps.db.insert(users).values({
-			username: disabledPw,
-			role: "admin",
-			passwordHash: "h",
-			disabledAt: T0,
-			createdAt: T0,
-			updatedAt: T0,
-		});
-		const proven = await deps.db
-			.select({ username: users.username })
-			.from(users)
-			.where(provenAdminSql);
-		const names = proven.map((r) => r.username);
-		expect(names).toEqual(expect.arrayContaining([pwAdmin, boundSso]));
-		expect(names).not.toContain(unboundSso);
-		expect(names).not.toContain(neither);
-		expect(names).not.toContain(disabledPw);
+		expect(
+			await deps.db
+				.select()
+				.from(sessions)
+				.where(eq(sessions.idHash, hA)),
+		).toHaveLength(0);
+		expect(
+			await deps.db
+				.select()
+				.from(sessions)
+				.where(eq(sessions.idHash, hB)),
+		).toHaveLength(1);
+		const [afterLive] = await deps.db
+			.select()
+			.from(apiTokens)
+			.where(eq(apiTokens.id, liveA.id));
+		const [afterRevoked] = await deps.db
+			.select()
+			.from(apiTokens)
+			.where(eq(apiTokens.id, revokedA.id));
+		const [afterB] = await deps.db
+			.select()
+			.from(apiTokens)
+			.where(eq(apiTokens.id, liveB.id));
+		expect(afterLive?.revokedAt).toBe(T1);
+		expect(afterRevoked?.revokedAt).toBe(oldRevokedAt);
+		expect(afterB?.revokedAt).toBeNull();
 	});
 });

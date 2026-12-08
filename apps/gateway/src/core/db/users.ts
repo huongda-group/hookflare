@@ -33,27 +33,22 @@ export function updateUserStmt(
 		ssoEmail?: string | null;
 		ssoIssuer?: null;
 		ssoSubject?: null;
+		ssoProviderId?: null;
 	},
-	existing: Pick<
+	_existing: Pick<
 		UserRow,
 		"role" | "disabledAt" | "passwordHash" | "ssoSubject"
 	>,
 ) {
 	const staysEnabledAdmin =
 		(set.role === undefined || set.role === "admin") && set.disabledAt == null;
-	const losesSsoProof =
-		set.ssoEmail !== undefined &&
-		existing.role === "admin" &&
-		existing.disabledAt === null &&
-		existing.passwordHash === null &&
-		existing.ssoSubject !== null;
 	return db
 		.update(users)
 		.set(set)
 		.where(
 			and(
 				eq(users.username, username),
-				staysEnabledAdmin && !losesSsoProof
+				staysEnabledAdmin
 					? undefined
 					: sql`(SELECT count(*) FROM users WHERE ${provenAdminSql} AND username <> ${username}) > 0`,
 			),

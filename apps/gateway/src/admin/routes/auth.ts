@@ -7,7 +7,7 @@ import type { ZodError } from "zod";
 import type { AppBindings } from "../../app";
 import { auditInsertIfChanged } from "../../core/audit";
 import { readCappedBody } from "../../core/body";
-import { canSignInSql } from "../../core/db/credential";
+import { canSignInSql, setupDoneSql } from "../../core/db/credential";
 import { sessions, users } from "../../core/db/schema";
 import {
 	deleteSessionStmt,
@@ -133,15 +133,15 @@ export function setupStatements(
 						role: sql<string>`'admin'`.as("role"),
 						passwordHash: sql<string>`${a.passwordHash}`.as("password_hash"),
 						passwordChangedAt: sql<number>`${a.now}`.as("password_changed_at"),
+						ssoProviderId: sql<null>`NULL`.as("sso_provider_id"),
 						ssoEmail: sql<null>`NULL`.as("sso_email"),
-						ssoIssuer: sql<null>`NULL`.as("sso_issuer"),
 						ssoSubject: sql<null>`NULL`.as("sso_subject"),
 						createdAt: sql<number>`${a.now}`.as("created_at"),
 						updatedAt: sql<number>`${a.now}`.as("updated_at"),
 						disabledAt: sql<null>`NULL`.as("disabled_at"),
 					})
 					.from(sql`(SELECT 1)`)
-					.where(sql`NOT EXISTS (SELECT 1 FROM users WHERE ${canSignInSql})`),
+					.where(sql`NOT EXISTS (SELECT 1 FROM users WHERE ${setupDoneSql})`),
 			)
 			.onConflictDoUpdate({
 				target: users.username,
@@ -152,7 +152,7 @@ export function setupStatements(
 					disabledAt: sql`NULL`,
 					updatedAt: sql`excluded.updated_at`,
 				},
-				setWhere: sql`NOT EXISTS (SELECT 1 FROM users WHERE ${canSignInSql})`,
+				setWhere: sql`NOT EXISTS (SELECT 1 FROM users WHERE ${setupDoneSql})`,
 			}),
 		auditInsertIfChanged(db, {
 			actor: a.username,
