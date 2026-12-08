@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "22f0388b-6f05-40e3-a136-508ba90369a7",
+  "id": "a0300671-9ead-49d0-ab8d-8b09cc04e9ce",
   "prevId": "e45a50c4-03fd-4bcb-b93f-7741dde0b587",
   "tables": {
     "alert_channels": {
@@ -1648,6 +1648,156 @@
         }
       }
     },
+    "sso_allowed_emails": {
+      "name": "sso_allowed_emails",
+      "columns": {
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "sso_allowed_emails_email_idx": {
+          "name": "sso_allowed_emails_email_idx",
+          "columns": [
+            "email"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "sso_allowed_emails_provider_id_sso_providers_id_fk": {
+          "name": "sso_allowed_emails_provider_id_sso_providers_id_fk",
+          "tableFrom": "sso_allowed_emails",
+          "tableTo": "sso_providers",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "sso_allowed_emails_provider_id_email_pk": {
+          "columns": [
+            "provider_id",
+            "email"
+          ],
+          "name": "sso_allowed_emails_provider_id_email_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "sso_providers": {
+      "name": "sso_providers",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "issuer": {
+          "name": "issuer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_secret_enc": {
+          "name": "client_secret_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_secret_fingerprint": {
+          "name": "client_secret_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "sso_providers_name_uq": {
+          "name": "sso_providers_name_uq",
+          "columns": [
+            "name"
+          ],
+          "isUnique": true
+        },
+        "sso_providers_issuer_uq": {
+          "name": "sso_providers_issuer_uq",
+          "columns": [
+            "issuer"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "stats_hourly": {
       "name": "stats_hourly",
       "columns": {
@@ -1884,15 +2034,15 @@
           "notNull": false,
           "autoincrement": false
         },
-        "sso_email": {
-          "name": "sso_email",
+        "sso_provider_id": {
+          "name": "sso_provider_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "sso_issuer": {
-          "name": "sso_issuer",
+        "sso_email": {
+          "name": "sso_email",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1928,17 +2078,10 @@
         }
       },
       "indexes": {
-        "users_sso_email_uq": {
-          "name": "users_sso_email_uq",
-          "columns": [
-            "sso_email"
-          ],
-          "isUnique": true
-        },
         "users_sso_identity_uq": {
           "name": "users_sso_identity_uq",
           "columns": [
-            "sso_issuer",
+            "sso_provider_id",
             "sso_subject"
           ],
           "isUnique": true
