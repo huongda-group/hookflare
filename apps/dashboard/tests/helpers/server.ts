@@ -33,13 +33,14 @@ export function meFor(role: Role): Me {
 		permissions: BY_ROLE[role],
 		project_required: false,
 		has_password: true,
-		sso_email: null,
+		sso_provider_name: null,
 	};
 }
 
 export const DEFAULT_AUTH_STATE = {
 	setup_required: false,
 	turnstile_site_key: null,
+	sso_providers: [],
 };
 
 export const DEFAULT_SETTINGS: Settings = {
