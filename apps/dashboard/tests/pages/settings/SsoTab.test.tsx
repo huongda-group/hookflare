@@ -101,6 +101,29 @@ describe("SsoTab", () => {
 		).toBeInTheDocument();
 	});
 
+	it("keeps the allowlist textarea read-only until the saved list loads", async () => {
+		stubProviders();
+		let release: () => void = () => {};
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		server.use(
+			http.get(apiUrl("/sso-providers/ssp_1/emails"), async () => {
+				await gate;
+				return HttpResponse.json({ emails: ["a@x.io"] });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Emails" }))[0],
+		);
+		const box = await screen.findByLabelText(/One email per line/);
+		expect(box).toBeDisabled();
+		release();
+		await waitFor(() => expect(box).toBeEnabled());
+		expect(box).toHaveValue("a@x.io");
+	});
+
 	it("disables Save with an invalid allowlist line and sends normalized emails", async () => {
 		stubProviders();
 		const put = vi.fn();

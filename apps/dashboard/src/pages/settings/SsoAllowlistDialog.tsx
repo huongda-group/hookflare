@@ -73,6 +73,7 @@ export function SsoAllowlistDialog({
 						id="sso-emails"
 						className="block min-h-32 w-full rounded border px-2 py-1"
 						value={value}
+						disabled={allowlist.isPending}
 						onChange={(e) => {
 							setText(e.target.value);
 							setServerInvalid([]);
