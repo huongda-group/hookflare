@@ -18,18 +18,18 @@ export async function listSsoProviders(
 	const rows = await db.select().from(ssoProviders).orderBy(asc(ssoProviders.createdAt)).all();
 	return Promise.all(
 		rows.map(async (row) => {
-			const [allowed] = await db
+			const allowedRows = await db
 				.select({ n: count() })
 				.from(ssoAllowedEmails)
 				.where(eq(ssoAllowedEmails.providerId, row.id));
-			const [bound] = await db
+			const boundRows = await db
 				.select({ n: count() })
 				.from(users)
 				.where(eq(users.ssoProviderId, row.id));
 			return {
 				...row,
-				allowedEmailCount: allowed?.n ?? 0,
-				boundUserCount: bound?.n ?? 0,
+				allowedEmailCount: allowedRows[0]!.n,
+				boundUserCount: boundRows[0]!.n,
 			};
 		}),
 	);

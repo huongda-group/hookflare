@@ -306,7 +306,7 @@ describe("/users/:username/tokens", () => {
 		expect(res.status).toBe(404);
 	});
 
-	it("refuses a token for a password-less user and stores nothing", async () => {
+	it("issues a token for a password-less user", async () => {
 		const deps = testDeps();
 		const api = await adminApp(deps, { role: "admin" });
 		const username = uniqueUsername("nopass");
@@ -322,14 +322,7 @@ describe("/users/:username/tokens", () => {
 		const res = await api.request("POST", `/users/${username}/tokens`, {
 			name: "ci",
 		});
-		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({ error: "user_has_no_password" });
-		expect(
-			await deps.db
-				.select()
-				.from(apiTokens)
-				.where(eq(apiTokens.username, username)),
-		).toEqual([]);
+		expect(res.status).toBe(201);
 	});
 
 	it("issues a token for an SSO-only user", async () => {

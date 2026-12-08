@@ -16,6 +16,7 @@ import { randomToken, sha256Hex } from "../../../src/admin/auth/secrets";
 import { sealClientSecret } from "../../../src/core/sso-providers";
 import type { Deps } from "../../../src/deps";
 import { adminApp, auditRows, seedAdminProject } from "../../helpers/admin";
+import { faultyDeps } from "../../helpers/faults";
 import { testDeps } from "../../helpers/deps";
 
 const T0 = 1_800_000_000_000;
@@ -368,5 +369,116 @@ describe("sso allowlist", () => {
 		const res = await api.request("PATCH", `/sso-providers/${id}`, { enabled: false });
 		expect(res.status).toBe(200);
 		expect(await findSessionActor(deps.db, hV, T0)).toBeDefined();
+	});
+});
+
+describe("sso providers edge cases", () => {
+	it("lists providers for an admin", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		await seedProvider(deps, { name: "L1", issuer: "https://l1.example.com" });
+		await seedProvider(deps, { name: "L2", issuer: "https://l2.example.com" });
+		const res = await api.request("GET", "/sso-providers");
+		expect(res.status).toBe(200);
+		const body = await res.json() as { data: { name: string }[] };
+		expect(body.data.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it("rejects invalid bodies with 400", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		expect((await api.request("POST", "/sso-providers", { name: "" })).status).toBe(400);
+		const { id } = await seedProvider(deps, { name: "E1", issuer: "https://e1.example.com" });
+		expect((await api.request("PATCH", `/sso-providers/${id}`, {})).status).toBe(400);
+		expect((await api.request("PUT", `/sso-providers/${id}/emails`, { emails: "nope" })).status).toBe(400);
+		expect((await api.request("DELETE", `/sso-providers/${id}`, { reason: 123 } as unknown as Record<string, unknown>)).status).toBe(400);
+	});
+
+	it("updates client_id and secret, and ignores an unchanged secret", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		const { id, secret } = await seedProvider(deps, { name: "S1", issuer: "https://s1.example.com" });
+		const cid = await api.request("PATCH", `/sso-providers/${id}`, { client_id: "new-cid" });
+		expect(cid.status).toBe(200);
+		const same = await api.request("PATCH", `/sso-providers/${id}`, { client_secret: secret });
+		expect(same.status).toBe(200);
+		const before = (await auditRows(deps, id)).length;
+		const again = await api.request("PATCH", `/sso-providers/${id}`, { client_secret: secret });
+		expect(again.status).toBe(200);
+		expect((await auditRows(deps, id)).length).toBe(before);
+		const changed = await api.request("PATCH", `/sso-providers/${id}`, { client_secret: "brand-new-secret-123" });
+		expect(changed.status).toBe(200);
+		const { loadEnabledProvider } = await import("../../../src/core/sso-providers");
+		expect((await loadEnabledProvider(deps.db, deps.env, id))?.clientSecret).toBe("brand-new-secret-123");
+	});
+
+	it("rejects a duplicate name on patch with 409", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		await seedProvider(deps, { name: "DupA", issuer: "https://dupa.example.com" });
+		const b = await seedProvider(deps, { name: "DupB", issuer: "https://dupb.example.com" });
+		const res = await api.request("PATCH", `/sso-providers/${b.id}`, { name: "DupA" });
+		expect(res.status).toBe(409);
+	});
+
+	it("enables a disabled provider", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		const { id } = await seedProvider(deps, { name: "En", issuer: "https://en.example.com", enabled: false });
+		const res = await api.request("PATCH", `/sso-providers/${id}`, { enabled: true });
+		expect(res.status).toBe(200);
+		expect((await res.json() as { enabled: boolean }).enabled).toBe(true);
+	});
+
+	it("accepts the same issuer on patch", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		const { id } = await seedProvider(deps, { name: "Is", issuer: "https://is.example.com" });
+		const res = await api.request("PATCH", `/sso-providers/${id}`, { issuer: "https://is.example.com", name: "Is2" });
+		expect(res.status).toBe(200);
+	});
+
+	it("refuses an allowlist change that would remove the last admin", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const soloEmail = "solo-last@x.io";
+		const { id } = await seedProvider(deps, { name: "Last", issuer: "https://last.example.com" });
+		await deps.db.insert(ssoAllowedEmails).values({ providerId: id, email: soloEmail, createdAt: T0 });
+		await deps.db.insert(users).values({
+			username: soloEmail,
+			role: "admin",
+			passwordHash: null,
+			ssoProviderId: id,
+			ssoSubject: "sub-1",
+			ssoEmail: soloEmail,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		const token = randomToken();
+		await insertSessionStmt(deps.db, { idHash: await sha256Hex(token), username: soloEmail, now: T0 });
+		const app = createApp({ createDeps: () => deps });
+		const res = await app.request(`https://hookflare.example.com/api/admin/v1/sso-providers/${id}/emails`, {
+			method: "PUT",
+			headers: { cookie: `hookflare_session=${token}`, origin: "https://hookflare.example.com", "content-type": "application/json" },
+			body: JSON.stringify({ emails: [] }),
+		}, deps.env);
+		expect(res.status).toBe(409);
+	});
+
+	it("returns 500 when batches fail", async () => {
+		const base = testDeps({ now: () => T0 });
+		const admin = await adminApp(base, { role: "admin" });
+		const bad = faultyDeps(base, { d1: [{ match: /insert into "sso_providers"/i }] });
+		const badApi = await adminApp(bad, { username: admin.username });
+		expect((await badApi.request("POST", "/sso-providers", { name: "F", issuer: "https://f.example.com", client_id: "c", client_secret: "s" })).status).toBe(500);
+		const { id } = await seedProvider(base, { name: "Fp", issuer: "https://fp.example.com" });
+		const badPatch = faultyDeps(base, { d1: [{ match: /update "sso_providers"/i }] });
+		const badPatchApi = await adminApp(badPatch, { username: admin.username });
+		expect((await badPatchApi.request("PATCH", `/sso-providers/${id}`, { name: "Fp2" })).status).toBe(500);
+		const badDel = faultyDeps(base, { d1: [{ match: /delete from "sso_providers"/i }] });
+		const badDelApi = await adminApp(badDel, { username: admin.username });
+		expect((await badDelApi.request("DELETE", `/sso-providers/${id}`)).status).toBe(500);
+		const badPut = faultyDeps(base, { d1: [{ match: /insert into "sso_allowed_emails"/i }] });
+		const badPutApi = await adminApp(badPut, { username: admin.username });
+		expect((await badPutApi.request("PUT", `/sso-providers/${id}/emails`, { emails: ["a@x.io"] })).status).toBe(500);
 	});
 });

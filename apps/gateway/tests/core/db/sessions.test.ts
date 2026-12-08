@@ -224,11 +224,31 @@ describe("purgeExpiredSessions", () => {
 describe("findSessionActor sso", () => {
 	it("finds a session for an SSO-only user with no password", async () => {
 		const deps = clock();
-		const username = uid();
+		const username = `${uid()}@x.io`;
 		const idHash = uid("h");
+		const { ssoProviders, ssoAllowedEmails } = await import("../../../src/core/db/schema");
+		const { newId } = await import("../../../src/core/ids");
+		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const pid = newId("ssp", T0);
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: "P",
+			issuer: `https://p-${crypto.randomUUID().slice(0, 6)}.example.com`,
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: true,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		const email = "sso-only@x.io";
+		await deps.db.insert(ssoAllowedEmails).values({ providerId: pid, email, createdAt: T0 });
 		await seedUser(deps, username, {
 			passwordHash: null,
-			ssoEmail: "sso-only@x.io",
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: email,
 		});
 		await insertSessionStmt(deps.db, { idHash, username, now: T0 });
 

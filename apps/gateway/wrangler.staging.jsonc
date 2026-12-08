@@ -24,11 +24,7 @@
 		"TURNSTILE_SITE_KEY": "",
 		// Origin used for ingress_url in admin responses, e.g. https://hooks.example.com.
 		// Empty means the origin of the admin request.
-		"PUBLIC_BASE_URL": "",
-		"OIDC_ISSUER": "",
-		"OIDC_CLIENT_ID": "",
-		"OIDC_DISPLAY_NAME": "",
-		"OIDC_ADMIN_EMAILS": ""
+		"PUBLIC_BASE_URL": ""
 	},
 	"queues": {
 		"producers": [

@@ -40,7 +40,6 @@ async function seedProvider(deps: Deps, overrides: Record<string, unknown> = {})
 		createdAt: T0,
 		updatedAt: T0,
 		...overrides,
-		id,
 	});
 	return id;
 }

@@ -177,6 +177,14 @@ describe("GET /auth/state", () => {
 		});
 		expect(res.status).toBe(201);
 	});
+
+	it("exposes the Turnstile site key in state when on", async () => {
+		const deps = testDeps({
+			env: testEnv({ TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" }),
+		});
+		const res = await request(deps, "GET", "/auth/state");
+		expect((await res.json() as { turnstile_site_key: string | null }).turnstile_site_key).toBe("site");
+	});
 });
 
 describe("POST /auth/setup", () => {
@@ -184,29 +192,9 @@ describe("POST /auth/setup", () => {
 
 
 
-	it("lets password setup succeed when OIDC is off and admin emails hold no valid entry", async () => {
-		const deps = testDeps({
-			env: testEnv({ OIDC_ADMIN_EMAILS: " , not-an-email" }),
-		});
-		const res = await request(deps, "POST", "/auth/setup", {
-			body: { username: "admin", password: PASSWORD },
-		});
-		expect(res.status).toBe(201);
-	});
 
-	it("lets password setup succeed when SSO is on without admin emails", async () => {
-		const deps = testDeps({
-			env: testEnv({
-				OIDC_ISSUER: "https://idp.example.com",
-				OIDC_CLIENT_ID: "client-1",
-				OIDC_CLIENT_SECRET: "secret-1",
-			}),
-		});
-		const res = await request(deps, "POST", "/auth/setup", {
-			body: { username: "admin", password: PASSWORD },
-		});
-		expect(res.status).toBe(201);
-	});
+
+
 
 	it("rejects an unknown field with 400", async () => {
 		const deps = testDeps();

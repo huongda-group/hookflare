@@ -722,3 +722,45 @@ describe("sso binding display and unlink", () => {
 		expect((await auditRows(deps, target)).length).toBe(before);
 	});
 });
+
+describe("users edge cases for coverage", () => {
+	it("falls back to the provider id when the provider is gone", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const username = uniqueUsername("dangling");
+		const pid = `ssp_${crypto.randomUUID().replace(/-/g, "")}`;
+		await deps.db.insert(users).values({
+			username,
+			role: "viewer",
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "a@x.io",
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		const res = await api.request("GET", "/users?limit=100");
+		const body = await res.json() as { data: { username: string; sso: unknown }[] };
+		const found = body.data.find((u) => u.username === username);
+		expect(found?.sso).toEqual({ provider_id: pid, provider_name: pid, email: "a@x.io" });
+	});
+
+	it("returns 404 when unlinking an unknown user", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const res = await api.request("POST", "/users/ghost-unknown@sso.test/sso/unlink", {});
+		expect(res.status).toBe(404);
+	});
+
+	it("returns 500 when unlink batch fails", async () => {
+		const base = testDeps();
+		const api = await adminApp(base, { role: "admin" });
+		const target = uniqueUsername("faulty");
+		await api.request("POST", "/users", { username: target, role: "viewer", password: "correct-horse-battery" });
+		await base.db.update(users).set({ ssoProviderId: "ssp_x", ssoSubject: "sub-1", ssoEmail: "a@x.io" }).where(eq(users.username, target));
+		const { faultyDeps: fd } = await import("../helpers/faults");
+		const bad = fd(base, { d1: [{ match: /update "users"/i }] });
+		const badApi = await adminApp(bad, { username: api.username });
+		expect((await badApi.request("POST", `/users/${target}/sso/unlink`, {})).status).toBe(500);
+	});
+});

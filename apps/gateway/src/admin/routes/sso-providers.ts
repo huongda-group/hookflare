@@ -222,7 +222,7 @@ export function ssoProviderRoutes() {
 			throw err;
 		}
 		const counts = await countsFor(db, id);
-		const fresh = (await getSsoProvider(db, id)) ?? after;
+		const fresh = (await getSsoProvider(db, id))!;
 		return c.json(
 			toSsoProvider({ ...fresh, allowedEmailCount: counts.allowed, boundUserCount: counts.bound }),
 		);

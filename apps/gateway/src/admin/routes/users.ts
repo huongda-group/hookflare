@@ -202,7 +202,7 @@ export function userRoutes() {
 					.set({ ssoProviderId: null, ssoSubject: null, ssoEmail: null, updatedAt: at })
 					.where(eq(users.username, username)),
 				auditInsertIfChanged(db, {
-					actor: c.var.actor?.username ?? "",
+					actor: c.var.actor!.username,
 					action: "user.sso_unlinked",
 					resourceType: "user",
 					resourceId: username,
@@ -217,7 +217,7 @@ export function userRoutes() {
 			if (isLastAdminGuardViolation(err)) return c.json({ error: "last_admin" }, 409);
 			throw err;
 		}
-		const after = (await getUser(db, username)) ?? existing;
+		const after = (await getUser(db, username))!;
 		const names = await providerNameMap(db);
 		return c.json(toUser({ ...after, ssoProviderId: null, ssoSubject: null, ssoEmail: null }, names));
 	});

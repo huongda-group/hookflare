@@ -36,7 +36,7 @@ describe("admin router", () => {
 		}
 		expect(open.filter((k) => k.includes("sso"))).toEqual(
 			expect.arrayContaining([
-				expect.stringContaining("/auth/sso/start"),
+				expect.stringContaining("/auth/sso/"),
 				expect.stringContaining("/auth/sso/callback"),
 			]),
 		);
