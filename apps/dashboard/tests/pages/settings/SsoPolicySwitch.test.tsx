@@ -12,6 +12,7 @@ function stubPolicy(overrides: Record<string, unknown> = {}) {
 				updated_at: 42,
 				sso_admin_ready: true,
 				password_only_users: 3,
+				requester_keeps_access: false,
 				...overrides,
 			}),
 		),
@@ -44,11 +45,11 @@ describe("SsoPolicySwitch", () => {
 		).toBeInTheDocument();
 	});
 
-	it("omits the self sign-out warning for SSO-bound admins", async () => {
-		stubPolicy();
+	it("omits the self sign-out warning when the requester keeps access", async () => {
+		stubPolicy({ requester_keeps_access: true });
 		server.use(
 			http.get(apiUrl("/me"), () =>
-				HttpResponse.json({ ...meFor("admin"), sso_provider_name: "Acme" }),
+				HttpResponse.json({ ...meFor("admin"), sso_provider_name: null }),
 			),
 		);
 		const { user } = renderApp("/settings?tab=sso");
@@ -60,6 +61,67 @@ describe("SsoPolicySwitch", () => {
 				"3 users without SSO will be signed out and their API tokens revoked.",
 			),
 		).toBeInTheDocument();
+	});
+
+	it("says no users lose access when every user can use SSO", async () => {
+		stubPolicy({ password_only_users: 0, requester_keeps_access: true });
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("switch", { name: "Require SSO sign-in" }),
+		);
+		expect(
+			await screen.findByText("No users will lose access."),
+		).toBeInTheDocument();
+	});
+
+	it("shows an inline error when the policy fails to load", async () => {
+		server.use(
+			http.get(apiUrl("/sso-providers/policy"), () =>
+				HttpResponse.json({ error: "boom" }, { status: 500 }),
+			),
+		);
+		renderApp("/settings?tab=sso");
+		expect(
+			await screen.findByText("Could not load the sign-in policy."),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("switch", { name: "Require SSO sign-in" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("shows policy conflict copy and refetches the policy", async () => {
+		const gets = vi.fn();
+		server.use(
+			http.get(apiUrl("/sso-providers/policy"), () => {
+				gets();
+				return HttpResponse.json({
+					password_login: true,
+					updated_at: 42,
+					sso_admin_ready: true,
+					password_only_users: 3,
+					requester_keeps_access: true,
+				});
+			}),
+			http.put(apiUrl("/sso-providers/policy"), () =>
+				HttpResponse.json({ error: "conflict" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("switch", { name: "Require SSO sign-in" }),
+		);
+		const callsBefore = gets.mock.calls.length;
+		await user.click(
+			await screen.findByRole("button", { name: "Require SSO" }),
+		);
+		expect(
+			await screen.findByText(
+				"The sign-in policy changed in the meantime. Try again.",
+			),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(gets.mock.calls.length).toBeGreaterThan(callsBefore),
+		);
 	});
 
 	it("confirm sends version and reason", async () => {
@@ -188,7 +250,7 @@ describe("SsoPolicySwitch re-enable errors", () => {
 		);
 		expect(
 			await screen.findByText(
-				"The list changed in the meantime. Reload and try again.",
+				"The sign-in policy changed in the meantime. Try again.",
 			),
 		).toBeInTheDocument();
 	});

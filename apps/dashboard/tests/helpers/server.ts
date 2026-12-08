@@ -84,6 +84,7 @@ export const server = setupServer(
 			updated_at: null,
 			sso_admin_ready: true,
 			password_only_users: 0,
+			requester_keeps_access: true,
 		}),
 	),
 	http.post(

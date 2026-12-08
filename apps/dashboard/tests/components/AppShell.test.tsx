@@ -236,6 +236,36 @@ describe("AppShell", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("shows SSO copy when password changes are refused while SSO-only", async () => {
+		server.use(
+			http.post(apiUrl("/me/password"), () =>
+				HttpResponse.json(
+					{ error: "password_login_disabled" },
+					{ status: 403 },
+				),
+			),
+		);
+		const { user } = renderApp("/");
+		await screen.findByText("admin@example.com");
+		await selectAccountAction(user, "Change password");
+		await user.type(
+			await screen.findByLabelText("Current password"),
+			"old-password-is-long",
+		);
+		await user.type(
+			screen.getByLabelText("New password"),
+			"a-brand-new-password",
+		);
+		await user.type(
+			screen.getByLabelText("Confirm new password"),
+			"a-brand-new-password",
+		);
+		await user.click(screen.getByRole("button", { name: "Save password" }));
+		expect(
+			await screen.findByText("Password sign-in is disabled. Use SSO."),
+		).toBeInTheDocument();
+	});
+
 	it("preserves leading/trailing spaces in the new password", async () => {
 		const changed = vi.fn();
 		server.use(

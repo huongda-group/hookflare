@@ -79,6 +79,6 @@ export function usePutSsoPolicy() {
 	return useMutation({
 		mutationFn: (body: Record<string, unknown>) =>
 			api.put<SsoPolicy>("/sso-providers/policy", body),
-		onSuccess: () => invalidate(),
+		onSettled: () => invalidate(),
 	});
 }

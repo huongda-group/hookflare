@@ -205,6 +205,26 @@ describe("ApiTokensDialog", () => {
 			screen.getByRole("dialog", { name: "API tokens for op" }),
 		).toBeInTheDocument();
 	});
+	it("explains user_has_no_password with the SSO-only hint", async () => {
+		usersList();
+		tokensList([]);
+		server.use(
+			http.post(apiUrl("/users/op/tokens"), () =>
+				HttpResponse.json({ error: "user_has_no_password" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		expect(await screen.findByText("op")).toBeInTheDocument();
+		await openTokens(user);
+		await user.type(await screen.findByLabelText("Token name"), "bench");
+		await user.click(screen.getByRole("button", { name: "Create token" }));
+		expect(
+			await screen.findByText(
+				"This user cannot sign in, so they cannot get an API token. With Require SSO sign-in on, they must sign in with SSO first.",
+			),
+		).toBeInTheDocument();
+	});
+
 	it("shows expiry and revocation, and revokes without asking for a reason", async () => {
 		const T0 = Date.UTC(2026, 9, 16, 3, 0, 0);
 		const revokes: { id: string; body: unknown }[] = [];
