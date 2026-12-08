@@ -3,19 +3,21 @@ import { buttonVariants } from "@/components/ui/button";
 import { safeNext } from "@/lib/next";
 
 export function SsoButton({
-	displayName,
+	providerId,
+	name,
 	next,
 }: {
-	displayName: string;
+	providerId: string;
+	name: string;
 	next: string;
 }) {
-	const href = `/api/admin/v1/auth/sso/start?next=${encodeURIComponent(safeNext(next))}`;
+	const href = `/api/admin/v1/auth/sso/${encodeURIComponent(providerId)}/start?next=${encodeURIComponent(safeNext(next))}`;
 	return (
 		<a
 			href={href}
 			className={cn(buttonVariants({ variant: "outline" }), "h-11 w-full")}
 		>
-			Sign in with {displayName}
+			Sign in with {name}
 		</a>
 	);
 }

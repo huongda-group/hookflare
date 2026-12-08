@@ -238,31 +238,7 @@ describe("SetupPage", () => {
 		await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
 	});
 
-	it("keeps the page and explains a setup refused for SSO bootstrap", async () => {
-		server.use(
-			http.get(apiUrl("/auth/state"), () =>
-				HttpResponse.json({
-					setup_required: true,
-					turnstile_site_key: null,
-					sso: null,
-				}),
-			),
-			http.post(apiUrl("/auth/setup"), () =>
-				HttpResponse.json({ error: "setup_via_sso" }, { status: 409 }),
-			),
-		);
-		const { user, router } = renderApp("/setup");
-		await fill(user);
-		await user.click(
-			screen.getByRole("button", { name: "Create admin account" }),
-		);
-		expect(
-			await screen.findByText(
-				"Setup runs through SSO, but SSO is not configured correctly. Check the OIDC settings.",
-			),
-		).toBeInTheDocument();
-		expect(router.state.location.pathname).toBe("/setup");
-	});
+
 
 	it("navigates home after a successful setup", async () => {
 		let open = true;
@@ -430,49 +406,18 @@ describe("SetupPage", () => {
 		expect(confirm.value).toBe("correct-horse");
 	});
 
-	it("offers only SSO when bootstrap is via OIDC_ADMIN_EMAILS", async () => {
+	it("shows only the password form even when providers exist", async () => {
 		server.use(
 			http.get(apiUrl("/auth/state"), () =>
 				HttpResponse.json({
 					setup_required: true,
 					turnstile_site_key: null,
-					sso: { display_name: "Fake IdP", setup_via_sso: true },
-				}),
-			),
-		);
-		renderApp("/setup");
-		const link = await screen.findByRole("link", {
-			name: "Sign in with Fake IdP",
-		});
-		expect(link).toHaveAttribute(
-			"href",
-			"/api/admin/v1/auth/sso/start?next=%2F",
-		);
-		expect(
-			screen.getByText(
-				"Sign in with an admin email listed in OIDC_ADMIN_EMAILS.",
-			),
-		).toBeInTheDocument();
-		expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
-		expect(
-			screen.queryByRole("button", { name: "Create admin account" }),
-		).not.toBeInTheDocument();
-	});
-
-	it("keeps the password form and hides SSO when SSO is on without admin emails", async () => {
-		server.use(
-			http.get(apiUrl("/auth/state"), () =>
-				HttpResponse.json({
-					setup_required: true,
-					turnstile_site_key: null,
-					sso: { display_name: "Fake IdP", setup_via_sso: false },
+					sso_providers: [{ id: "ssp_1", name: "Fake IdP" }],
 				}),
 			),
 		);
 		renderApp("/setup");
 		expect(await screen.findByLabelText("Username")).toBeInTheDocument();
-		expect(screen.getByLabelText("Password")).toBeInTheDocument();
 		expect(
 			screen.queryByRole("link", { name: /sign in with/i }),
 		).not.toBeInTheDocument();

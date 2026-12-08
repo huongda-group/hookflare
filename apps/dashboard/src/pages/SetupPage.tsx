@@ -16,7 +16,6 @@ import {
 	PasswordVisibilityButton,
 } from "@/components/PasswordField";
 import { FieldError } from "@/components/ProjectFormDialog";
-import { SsoButton } from "@/components/SsoButton";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -79,11 +78,7 @@ export function SetupPage() {
 			} catch (err) {
 				setToken(null);
 				setResetKey((k) => k + 1);
-				if (err instanceof ApiError && err.code === "setup_via_sso") {
-					setError(
-						"Setup runs through SSO, but SSO is not configured correctly. Check the OIDC settings.",
-					);
-				} else if (err instanceof ApiError && err.status === 409) {
+				if (err instanceof ApiError && err.status === 409) {
 					await qc.invalidateQueries({ queryKey: qk.authState });
 					await navigate({ to: "/login" });
 				} else if (err instanceof ApiError && err.status === 429) {
@@ -98,22 +93,6 @@ export function SetupPage() {
 		},
 	);
 	const blocked = authPending || authFailed;
-	const sso = state?.sso ?? null;
-	if (!blocked && sso?.setup_via_sso) {
-		return (
-			<AuthLayout
-				title="Set up your instance"
-				description="Create the first administrator account to get started."
-			>
-				<div className="space-y-5">
-					<SsoButton displayName={sso.display_name} next="/" />
-					<p className="text-sm leading-6 text-muted-foreground">
-						Sign in with an admin email listed in OIDC_ADMIN_EMAILS.
-					</p>
-				</div>
-			</AuthLayout>
-		);
-	}
 	return (
 		<AuthLayout
 			title="Set up your instance"

@@ -331,36 +331,39 @@ describe("LoginPage", () => {
 	});
 });
 
-function ssoState(displayName = "Fake IdP", setupViaSso = false) {
+function ssoState(providers = [{ id: "ssp_1", name: "Fake IdP" }]) {
 	server.use(
 		http.get(apiUrl("/auth/state"), () =>
 			HttpResponse.json({
 				setup_required: false,
 				turnstile_site_key: null,
-				sso: { display_name: displayName, setup_via_sso: setupViaSso },
+				sso_providers: providers,
 			}),
 		),
 	);
 }
 
 describe("LoginPage single sign-on", () => {
-	it("shows the SSO button above an or divider with the next path", async () => {
-		ssoState();
+	it("shows one button per provider in order with the next path", async () => {
+		ssoState([
+			{ id: "ssp_b", name: "B IdP" },
+			{ id: "ssp_a", name: "A IdP" },
+		]);
 		renderApp("/login?next=/events");
-		const link = await screen.findByRole("link", {
-			name: "Sign in with Fake IdP",
-		});
-		expect(link).toHaveAttribute(
+		const links = await screen.findAllByRole("link", { name: /Sign in with/ });
+		expect(links.map((l) => l.textContent)).toEqual(["Sign in with B IdP", "Sign in with A IdP"]);
+		expect(links[0]).toHaveAttribute(
 			"href",
-			"/api/admin/v1/auth/sso/start?next=%2Fevents",
+			"/api/admin/v1/auth/sso/ssp_b/start?next=%2Fevents",
 		);
 		const divider = screen.getByText("or");
 		expect(
-			link.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
+			links[0].compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 	});
 
-	it("hides the SSO button when the state has no sso key", async () => {
+	it("hides SSO buttons when the list is empty", async () => {
+		ssoState([]);
 		renderApp("/login");
 		await screen.findByLabelText("Username");
 		expect(
@@ -368,13 +371,12 @@ describe("LoginPage single sign-on", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("hides the SSO button when SSO is off", async () => {
+	it("hides SSO buttons when the key is missing", async () => {
 		server.use(
 			http.get(apiUrl("/auth/state"), () =>
 				HttpResponse.json({
 					setup_required: false,
 					turnstile_site_key: null,
-					sso: null,
 				}),
 			),
 		);
@@ -392,8 +394,8 @@ describe("LoginPage single sign-on", () => {
 			"The identity provider is unavailable. Try again later.",
 		],
 		[
-			"sso_not_provisioned",
-			"This account is not allowed to sign in. Ask an admin for access.",
+			"sso_not_allowed",
+			"This email is not allowed to sign in with single sign-on.",
 		],
 		["sso_disabled_user", "This account is disabled."],
 		[
@@ -414,9 +416,9 @@ describe("LoginPage single sign-on", () => {
 				HttpResponse.json({ error: "invalid_credentials" }, { status: 401 }),
 			),
 		);
-		const { user } = renderApp("/login?sso_error=sso_not_provisioned");
+		const { user } = renderApp("/login?sso_error=sso_not_allowed");
 		const ssoText =
-			"This account is not allowed to sign in. Ask an admin for access.";
+			"This email is not allowed to sign in with single sign-on.";
 		expect(await screen.findByText(ssoText)).toBeInTheDocument();
 		await user.type(await screen.findByLabelText("Username"), "admin");
 		await user.type(screen.getByLabelText("Password"), "wrong-password-xx");

@@ -30,8 +30,7 @@ export type LoginSearch = z.infer<typeof loginSearch>;
 const SSO_ERROR_COPY: Record<string, string> = {
 	sso_failed: "Single sign-on failed. Try again.",
 	sso_unavailable: "The identity provider is unavailable. Try again later.",
-	sso_not_provisioned:
-		"This account is not allowed to sign in. Ask an admin for access.",
+	sso_not_allowed: "This email is not allowed to sign in with single sign-on.",
 	sso_disabled_user: "This account is disabled.",
 	sso_identity_conflict:
 		"This email is linked to a different identity. Ask an admin to reset SSO access.",
@@ -56,7 +55,7 @@ export function LoginPage({ next }: { next?: string }) {
 		refetch: refetchAuth,
 		isFetching: authRefetching,
 	} = useQuery(authStateQuery);
-	const sso = state?.sso ?? null;
+	const ssoProviders = state?.sso_providers ?? [];
 	const ssoAlert = ssoError
 		? (SSO_ERROR_COPY[ssoError] ?? SSO_ERROR_COPY.sso_failed)
 		: null;
@@ -122,9 +121,16 @@ export function LoginPage({ next }: { next?: string }) {
 					</Button>
 				</div>
 			) : null}
-			{sso ? (
+			{ssoProviders.length > 0 ? (
 				<div className="mb-5 space-y-4">
-					<SsoButton displayName={sso.display_name} next={next ?? "/"} />
+					{ssoProviders.map((p) => (
+						<SsoButton
+							key={p.id}
+							providerId={p.id}
+							name={p.name}
+							next={next ?? "/"}
+						/>
+					))}
 					<div className="flex items-center gap-3">
 						<Separator className="flex-1" />
 						<span className="text-sm text-muted-foreground">or</span>

@@ -261,6 +261,7 @@ export function AppShell() {
 							role={me.data.role}
 							canChangePassword={!projectRequired}
 							hasPassword={me.data.has_password ?? true}
+							ssoProviderName={me.data.sso_provider_name ?? null}
 							onLogout={doLogout}
 						/>
 					</header>

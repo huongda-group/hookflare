@@ -465,7 +465,7 @@ describe("AppShell", () => {
 				HttpResponse.json({
 					...meFor("viewer"),
 					has_password: false,
-					sso_email: "viewer@example.com",
+					sso_provider_name: "Acme",
 				}),
 			),
 		);
@@ -476,7 +476,7 @@ describe("AppShell", () => {
 			}),
 		);
 		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("You sign in with SSO.")).toBeInTheDocument();
+		expect(within(menu).getByText("Signs in with Acme")).toBeInTheDocument();
 		expect(
 			within(menu).queryByRole("menuitem", { name: "Change password" }),
 		).not.toBeInTheDocument();
