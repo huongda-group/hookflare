@@ -33,6 +33,7 @@ import { newId } from "../../core/ids";
 import { sealClientSecret } from "../../core/sso-providers";
 import { requirePermission } from "../auth/permission";
 import { auditStmt, readJson, readOptionalJson } from "../http";
+import { ssoPolicyRoutes } from "./sso-policy";
 
 type RowWithCounts = SsoProviderRow & {
 	allowedEmailCount: number;
@@ -85,6 +86,8 @@ const SECRETS_KEY_UNAVAILABLE = { error: "secrets_key_unavailable" } as const;
 export function ssoProviderRoutes() {
 	const routes = new Hono();
 	const guard = requirePermission("users.manage");
+
+	routes.route("/policy", ssoPolicyRoutes());
 
 	routes.get("/", guard, async (c) => {
 		const rows = await listSsoProviders(c.var.deps.db);

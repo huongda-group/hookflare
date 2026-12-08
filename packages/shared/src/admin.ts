@@ -578,6 +578,17 @@ export type SsoProvider = {
 	updated_at: number;
 };
 export type SsoAllowlist = { emails: string[] };
+export const putSsoPolicyRequest = z.strictObject({
+	password_login: z.boolean(),
+	version: z.number().int().nullable(),
+	...optionalReason,
+});
+export type SsoPolicy = {
+	password_login: boolean;
+	updated_at: number | null;
+	sso_admin_ready: boolean;
+	password_only_users: number;
+};
 export type ApiToken = {
 	id: string;
 	username: string;
