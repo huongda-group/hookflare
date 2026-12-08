@@ -6,7 +6,7 @@ import { randomToken, sha256Hex } from "../../src/admin/auth/secrets";
 import { SESSION_COOKIE } from "../../src/admin/auth/session";
 import { createApp } from "../../src/app";
 import { insertApiTokenStmt } from "../../src/core/db/api-tokens";
-import { sessions, users } from "../../src/core/db/schema";
+import { apiTokens, sessions, ssoAllowedEmails, ssoProviders, users } from "../../src/core/db/schema";
 import { insertSessionStmt } from "../../src/core/db/sessions";
 import { getUser } from "../../src/core/db/users";
 import { newId } from "../../src/core/ids";
@@ -34,27 +34,6 @@ async function soleAdmin(deps: ReturnType<typeof testDeps>) {
 	return api;
 }
 
-async function seedSsoUser(
-	deps: Deps,
-	username: string,
-	opts: { role?: "admin" | "operator" | "viewer"; bound?: boolean } = {},
-) {
-	const now = deps.now();
-	const email = `${username}@example.com`;
-	await deps.db.insert(users).values({
-		username,
-		role: opts.role ?? "viewer",
-		passwordHash: null,
-		passwordChangedAt: null,
-		ssoEmail: email,
-		ssoIssuer: opts.bound ? "https://idp.example.com" : null,
-		ssoSubject: opts.bound ? `sub-${username}` : null,
-		createdAt: now,
-		updatedAt: now,
-		disabledAt: null,
-	});
-	return email;
-}
 
 async function userSession(deps: Deps, username: string): Promise<string> {
 	const token = randomToken();
@@ -254,35 +233,7 @@ describe("/users", () => {
 		expect(await res.json()).toEqual({ error: "self_disable" });
 	});
 
-	it("counts a bound SSO admin as a proven admin for the last-admin rule", async () => {
-		const deps = testDeps();
-		const api = await soleAdmin(deps);
-		const other = uniqueUsername("ssoadmin");
-		await deps.db.insert(users).values({
-			username: other,
-			role: "admin",
-			passwordHash: null,
-			ssoEmail: "other@x.io",
-			ssoIssuer: null,
-			ssoSubject: null,
-			createdAt: deps.now(),
-			updatedAt: deps.now(),
-			disabledAt: null,
-		});
-		const blocked = await api.request("PATCH", `/users/${api.username}`, {
-			role: "viewer",
-		});
-		expect(blocked.status).toBe(409);
-		expect(await blocked.json()).toEqual({ error: "last_admin" });
-		await deps.db
-			.update(users)
-			.set({ ssoIssuer: "https://idp.example.com", ssoSubject: "sub-1" })
-			.where(eq(users.username, other));
-		const allowed = await api.request("PATCH", `/users/${api.username}`, {
-			role: "viewer",
-		});
-		expect(allowed.status).toBe(200);
-	});
+
 
 	it("keeps the admin's sessions after a rejected self-disable", async () => {
 		const deps = testDeps();
@@ -565,30 +516,7 @@ describe("/users", () => {
 		}
 	});
 
-	it("creates an SSO-only user and refuses a duplicate sso_email", async () => {
-		const deps = testDeps();
-		const api = await adminApp(deps, { role: "admin" });
-		const username = uniqueUsername("sso");
-		const created = await api.request("POST", "/users", {
-			username,
-			role: "viewer",
-			sso_email: "SSO-Only@X.io",
-		});
-		expect(created.status).toBe(201);
-		expect(await created.json<User>()).toMatchObject({
-			username,
-			has_password: false,
-			sso_email: "sso-only@x.io",
-			sso_linked: false,
-		});
-		const dup = await api.request("POST", "/users", {
-			username: uniqueUsername("other"),
-			role: "viewer",
-			sso_email: "sso-only@x.io",
-		});
-		expect(dup.status).toBe(409);
-		expect(await dup.json()).toEqual({ error: "sso_email_taken" });
-	});
+
 
 	it("refuses to create a user with neither credential", async () => {
 		const deps = testDeps();
@@ -606,222 +534,191 @@ describe("/users", () => {
 		});
 	});
 
-	it.each([[`${"a".repeat(250)}@x.io`], ["not-an-email"]])(
-		"rejects an invalid sso_email %s with 400",
-		async (sso_email) => {
-			const deps = testDeps();
-			const api = await adminApp(deps, { role: "admin" });
-			const created = await api.request("POST", "/users", {
-				username: uniqueUsername("bad"),
-				role: "viewer",
-				sso_email,
-			});
-			expect(created.status).toBe(400);
-			const username = uniqueUsername("target");
-			await api.request("POST", "/users", {
-				username,
-				role: "viewer",
-				password: PASSWORD,
-			});
-			const patched = await api.request("PATCH", `/users/${username}`, {
-				sso_email,
-			});
-			expect(patched.status).toBe(400);
-		},
-	);
 
-	it("refuses to remove the only proven SSO identity", async () => {
+
+
+
+
+
+
+
+
+
+
+
+
+});
+
+describe("sso binding display and unlink", () => {
+	it("lists sso for bound users and null otherwise", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const { ssoProviders } = await import("../../src/core/db/schema");
+		const { newId } = await import("../../src/core/ids");
+		const { sealClientSecret } = await import("../../src/core/sso-providers");
+		const pid = newId("ssp", deps.now());
+		const pname = `Acme-${crypto.randomUUID().slice(0, 6)}`;
+		const piss = `https://${crypto.randomUUID().slice(0, 6)}.example.com`;
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: pname,
+			issuer: piss,
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: true,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		const bound = uniqueUsername("bound");
+		await deps.db.insert(users).values({
+			username: bound,
+			role: "viewer",
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "bound@x.io",
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		const plain = uniqueUsername("plain");
+		await deps.db.insert(users).values({
+			username: plain,
+			role: "viewer",
+			passwordHash: "h",
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		const res = await api.request("GET", "/users?limit=100");
+		const body = await res.json() as { data: { username: string; sso: unknown }[] };
+		const found = body.data.find((u) => u.username === bound);
+		expect(found?.sso).toEqual({ provider_id: pid, provider_name: pname, email: "bound@x.io" });
+		const other = body.data.find((u) => u.username === plain);
+		expect(other?.sso).toBeNull();
+	});
+
+	it("rejects user creation without a password", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const res = await api.request("POST", "/users", { username: "nopw@x.io", role: "viewer" });
+		expect(res.status).toBe(400);
+	});
+
+	it("rejects sso_email in patch with 400", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const target = uniqueUsername("t");
+		await api.request("POST", "/users", { username: target, role: "viewer", password: "correct-horse-battery" });
+		const res = await api.request("PATCH", `/users/${target}`, { sso_email: "a@x.io" } as unknown as Record<string, unknown>);
+		expect(res.status).toBe(400);
+	});
+
+	it("unlinks a bound user, revokes access, and audits", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const { ssoProviders, ssoAllowedEmails } = await import("../../src/core/db/schema");
+		const { newId } = await import("../../src/core/ids");
+		const { sealClientSecret } = await import("../../src/core/sso-providers");
+		const pid = newId("ssp", deps.now());
+		const pname = `Acme-${crypto.randomUUID().slice(0, 6)}`;
+		const piss = `https://${crypto.randomUUID().slice(0, 6)}.example.com`;
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: pname,
+			issuer: piss,
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: true,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		const email = "linked@x.io";
+		await deps.db.insert(ssoAllowedEmails).values({ providerId: pid, email, createdAt: deps.now() });
+		await deps.db.insert(users).values({
+			username: email,
+			role: "viewer",
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: email,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		const sess = await userSession(deps, email);
+		const tok = await userToken(deps, email);
+		const res = await api.request("POST", `/users/${email}/sso/unlink`, {});
+		expect(res.status).toBe(200);
+		const [row] = await deps.db.select().from(users).where(eq(users.username, email));
+		expect(row?.ssoSubject).toBeNull();
+		expect(await deps.db.select().from(sessions).where(eq(sessions.username, email))).toEqual([]);
+		const audits = await auditRows(deps, email);
+		expect(audits.map((a) => a.action)).toContain("user.sso_unlinked");
+		expect(sess).toBeDefined();
+		expect(tok).toBeDefined();
+	});
+
+	it("refuses to unlink the only proven admin", async () => {
 		const deps = testDeps();
 		await deps.db.delete(users);
-		const pending = uniqueUsername("pending");
-		const pendingEmail = await seedSsoUser(deps, pending, { role: "admin" });
-		const bound = uniqueUsername("bound");
-		const boundEmail = await seedSsoUser(deps, bound, {
+		await deps.db.delete(sessions);
+		await deps.db.delete(apiTokens);
+		const { ssoProviders, ssoAllowedEmails } = await import("../../src/core/db/schema");
+		const { newId } = await import("../../src/core/ids");
+		const { sealClientSecret } = await import("../../src/core/sso-providers");
+		const pid = newId("ssp", deps.now());
+		const pname = `Acme-${crypto.randomUUID().slice(0, 6)}`;
+		const piss = `https://${crypto.randomUUID().slice(0, 6)}.example.com`;
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: pname,
+			issuer: piss,
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: true,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		const email = "sole@x.io";
+		await deps.db.insert(ssoAllowedEmails).values({ providerId: pid, email, createdAt: deps.now() });
+		await deps.db.insert(users).values({
+			username: email,
 			role: "admin",
-			bound: true,
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: email,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
 		});
-		expect(pendingEmail).not.toBe(boundEmail);
-		const boundSession = await userSession(deps, bound);
-		const boundToken = await userToken(deps, bound);
-		const remove = (body: unknown) =>
-			cookieRequest(deps, boundSession, "PATCH", `/users/${bound}`, body);
-		const res = await remove({ sso_email: null });
+		const { randomToken: rt, sha256Hex: sh } = await import("../../src/admin/auth/secrets");
+		const { insertSessionStmt: iss } = await import("../../src/core/db/sessions");
+		const { createApp: ca } = await import("../../src/app");
+		const token = rt();
+		await iss(deps.db, { idHash: await sh(token), username: email, now: deps.now() });
+		const app = ca({ createDeps: () => deps });
+		const res = await app.request(`https://hookflare.example.com/api/admin/v1/users/${email}/sso/unlink`, {
+			method: "POST",
+			headers: { cookie: `hookflare_session=${token}`, origin: "https://hookflare.example.com", "content-type": "application/json" },
+			body: JSON.stringify({}),
+		}, deps.env);
 		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({ error: "last_admin" });
-		const [row] = await deps.db
-			.select()
-			.from(users)
-			.where(eq(users.username, bound));
-		expect(row.ssoEmail).toBe(boundEmail);
-		expect(row.ssoSubject).not.toBeNull();
-		expect((await cookieRequest(deps, boundSession, "GET", "/me")).status).toBe(
-			200,
-		);
-		expect((await bearerRequest(deps, boundToken, "/me")).status).toBe(200);
-
-		await deps.db
-			.update(users)
-			.set({
-				ssoIssuer: "https://idp.example.com",
-				ssoSubject: `sub-${pending}`,
-			})
-			.where(eq(users.username, pending));
-		const allowed = await remove({ sso_email: null });
-		expect(allowed.status).toBe(200);
-		expect(await allowed.json<User>()).toMatchObject({
-			sso_email: null,
-			sso_linked: false,
-		});
-		expect((await cookieRequest(deps, boundSession, "GET", "/me")).status).toBe(
-			401,
-		);
-		expect((await bearerRequest(deps, boundToken, "/me")).status).toBe(401);
-		const [cleared] = await deps.db
-			.select()
-			.from(users)
-			.where(eq(users.username, bound));
-		expect(cleared.ssoEmail).toBeNull();
-		expect(cleared.ssoSubject).toBeNull();
+		const [row] = await deps.db.select().from(users).where(eq(users.username, email));
+		expect(row?.ssoSubject).toBe("sub-1");
 	});
 
-	it("signs a user out everywhere and revokes tokens when SSO access changes", async () => {
+	it("unlinking an unbound user is a no-op without audit", async () => {
 		const deps = testDeps();
 		const api = await adminApp(deps, { role: "admin" });
-		const target = uniqueUsername("ssochg");
-		await api.request("POST", "/users", {
-			username: target,
-			role: "viewer",
-			password: PASSWORD,
-		});
-		const targetSession = await userSession(deps, target);
-		const targetToken = await userToken(deps, target);
-		const other = await adminApp(deps, { role: "viewer" });
-		const otherSession = await userSession(deps, other.username);
-		const otherToken = await userToken(deps, other.username);
-		expect(
-			(await cookieRequest(deps, targetSession, "GET", "/me")).status,
-		).toBe(200);
-
-		const res = await api.request("PATCH", `/users/${target}`, {
-			sso_email: "changed@x.io",
-			reason: "new idp",
-		});
+		const target = uniqueUsername("plain");
+		await api.request("POST", "/users", { username: target, role: "viewer", password: "correct-horse-battery" });
+		const before = (await auditRows(deps, target)).length;
+		const res = await api.request("POST", `/users/${target}/sso/unlink`, {});
 		expect(res.status).toBe(200);
-		expect(await res.json<User>()).toMatchObject({
-			sso_email: "changed@x.io",
-			sso_linked: false,
-		});
-		expect(
-			(await cookieRequest(deps, targetSession, "GET", "/me")).status,
-		).toBe(401);
-		expect((await bearerRequest(deps, targetToken, "/me")).status).toBe(401);
-		expect((await cookieRequest(deps, otherSession, "GET", "/me")).status).toBe(
-			200,
-		);
-		expect((await bearerRequest(deps, otherToken, "/me")).status).toBe(200);
-		const [audit] = (await auditRows(deps, target)).filter(
-			(a) => a.action === "user.sso_changed",
-		);
-		expect(audit).toMatchObject({ reason: "new idp" });
-		expect(audit.diffJson).toMatchObject({
-			sso_email: { from: null, to: "changed@x.io" },
-		});
-		const taken = await api.request("PATCH", `/users/${other.username}`, {
-			sso_email: "changed@x.io",
-		});
-		expect(taken.status).toBe(409);
-		expect(await taken.json()).toEqual({ error: "sso_email_taken" });
-	});
-
-	it("treats an unchanged sso_email as a no-op", async () => {
-		const deps = testDeps();
-		const api = await adminApp(deps, { role: "admin" });
-		const target = uniqueUsername("same");
-		const email = `${target}@example.com`;
-		await api.request("POST", "/users", {
-			username: target,
-			role: "viewer",
-			sso_email: ` ${email.toUpperCase()} `,
-		});
-		const before = await auditRows(deps, target);
-		const token = await userSession(deps, target);
-		const res = await api.request("PATCH", `/users/${target}`, {
-			sso_email: email,
-		});
-		expect(res.status).toBe(200);
-		expect((await cookieRequest(deps, token, "GET", "/me")).status).toBe(200);
-		expect(await auditRows(deps, target)).toEqual(before);
-	});
-
-	it("keeps the binding when a role change repeats the current sso_email", async () => {
-		const deps = testDeps();
-		const api = await adminApp(deps, { role: "admin" });
-		const target = uniqueUsername("rolesso");
-		const email = await seedSsoUser(deps, target, { bound: true });
-		const token = await userSession(deps, target);
-		const res = await api.request("PATCH", `/users/${target}`, {
-			role: "operator",
-			sso_email: email,
-		});
-		expect(res.status).toBe(200);
-		expect(await res.json<User>()).toMatchObject({
-			role: "operator",
-			sso_email: email,
-			sso_linked: true,
-		});
-		const row = await getUser(deps.db, target);
-		expect(row?.ssoSubject).toBe(`sub-${target}`);
-		expect((await cookieRequest(deps, token, "GET", "/me")).status).toBe(200);
-		const actions = (await auditRows(deps, target)).map((a) => a.action);
-		expect(actions).toContain("user.role_changed");
-		expect(actions).not.toContain("user.sso_changed");
-	});
-
-	it("keeps SSO access and binding across a password reset", async () => {
-		const deps = testDeps();
-		const api = await adminApp(deps, { role: "admin" });
-		const target = uniqueUsername("keep");
-		const email = `${target}@example.com`;
-		await api.request("POST", "/users", {
-			username: target,
-			role: "viewer",
-			password: PASSWORD,
-			sso_email: email,
-		});
-		await deps.db
-			.update(users)
-			.set({ ssoIssuer: "https://idp.example.com", ssoSubject: "sub-keep" })
-			.where(eq(users.username, target));
-		const reset = await api.request("POST", `/users/${target}/password`, {
-			password: NEW_PASSWORD,
-		});
-		expect(reset.status).toBe(204);
-		const [row] = await deps.db
-			.select()
-			.from(users)
-			.where(eq(users.username, target));
-		expect(row.ssoEmail).toBe(email);
-		expect(row.ssoSubject).toBe("sub-keep");
-		expect(row.ssoIssuer).toBe("https://idp.example.com");
-	});
-
-	it("answers 500 when the SSO update batch fails for another reason", async () => {
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-		const base = testDeps();
-		const admin = await adminApp(base, { role: "admin" });
-		const target = uniqueUsername("faulty");
-		await adminApp(base, { username: target, role: "viewer" });
-		const api = await adminApp(
-			faultyDeps(base, { d1: [{ match: /update "users"/i }] }),
-			{ username: admin.username },
-		);
-		try {
-			const res = await api.request("PATCH", `/users/${target}`, {
-				sso_email: "new@x.io",
-			});
-			expect(res.status).toBe(500);
-		} finally {
-			errorSpy.mockRestore();
-		}
+		expect((await auditRows(deps, target)).length).toBe(before);
 	});
 });

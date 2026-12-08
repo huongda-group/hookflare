@@ -11,7 +11,6 @@ import {
 	listApiTokens,
 	revokeApiTokenStmt,
 } from "../../core/db/api-tokens";
-import { canSignIn } from "../../core/db/credential";
 import type { ApiTokenRow } from "../../core/db/schema";
 import { getUser } from "../../core/db/users";
 import { newId } from "../../core/ids";
@@ -55,9 +54,6 @@ export function apiTokenRoutes() {
 		const target = await getUser(db, username);
 		if (!target) {
 			return c.json({ error: "not_found" }, 404);
-		}
-		if (!canSignIn(target)) {
-			return c.json({ error: "user_has_no_password" }, 409);
 		}
 		const { name, expires_in_days, reason } = body.value;
 		const at = now();

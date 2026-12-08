@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "../../deps";
-import { apiTokens, sessions, settings, type UserRow } from "./schema";
+import { apiTokens, sessions, settings } from "./schema";
 
 export const canSignInSql = sql`(
   password_hash IS NOT NULL OR (
@@ -15,12 +15,6 @@ export const canSignInSql = sql`(
 export const provenAdminSql = sql`(role = 'admin' AND disabled_at IS NULL AND ${canSignInSql})`;
 
 export const setupDoneSql = sql`(password_hash IS NOT NULL OR sso_subject IS NOT NULL)`;
-
-export function canSignIn(
-	row: Pick<UserRow, "passwordHash" | "ssoEmail">,
-): boolean {
-	return row.passwordHash !== null || row.ssoEmail !== null;
-}
 
 export function lastAdminGuardStmt(db: Db) {
 	return db.insert(settings).select(

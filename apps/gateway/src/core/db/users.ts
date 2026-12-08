@@ -30,15 +30,7 @@ export function updateUserStmt(
 		role?: Role;
 		disabledAt?: number | null;
 		updatedAt: number;
-		ssoEmail?: string | null;
-		ssoIssuer?: null;
-		ssoSubject?: null;
-		ssoProviderId?: null;
 	},
-	_existing: Pick<
-		UserRow,
-		"role" | "disabledAt" | "passwordHash" | "ssoSubject"
-	>,
 ) {
 	const staysEnabledAdmin =
 		(set.role === undefined || set.role === "admin") && set.disabledAt == null;
