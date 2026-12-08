@@ -8,7 +8,7 @@ Audit history explains who changed what and why. Each entry has `id`, `actor` (t
 
 - Configuration: `project.created`/`updated`, `source.created`/`updated`/`secret_rotated`, `destination.created`/`updated`/`paused`/`resumed`/`secret_rotated`, `settings.updated` (one entry per changed section, see [settings](settings.md)), `alert_channel.created`/`updated`/`deleted`.
 - Operations: `delivery.replayed`, `destination.tested`, `alert_channel.tested`, `event.payload_viewed`, `archive.downloaded`, `archive.run_started`, `backup.run`.
-- Accounts: `user.onboarded`, `user.created`, `user.role_changed`, `user.disabled`, `user.enabled`, `user.password_reset`, `user.password_changed`, `api_token.created`, `api_token.revoked`.
+- Accounts: `user.onboarded`, `user.created`, `user.role_changed`, `user.disabled`, `user.enabled`, `user.password_reset`, `user.password_changed`, `user.sso_unlinked`, `sso_provider.created`, `sso_provider.updated`, `sso_provider.deleted`, `sso_provider.emails_changed`, `api_token.created`, `api_token.revoked`.
 
 Diffs are redacted before they are stored: any key containing `secret`, `token`, or `password` (case-insensitive) is dropped at any depth, and a `url` value keeps only its origin, because destination URLs can carry credentials in the path or query. Passwords, tokens, secret configuration, and hashes never appear in diffs. Login success and failure go to Worker logs rather than unauthenticated audit writes; reads of the audit trail are not audited.
 

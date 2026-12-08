@@ -1,75 +1,79 @@
-# Single sign-on (OIDC)
+# Single sign-on (OIDC providers in Settings)
 
 [Documentation index](README.md)
 
 ## Business rules and current behavior
 
-Any standards-compliant OpenID Connect provider (Google Workspace, Microsoft Entra ID, Okta, Keycloak, Authentik, Zitadel, …) can sign dashboard users in. There is no provider-specific code: Hookflare uses Authorization Code with PKCE, verifies the ID token, and never calls userinfo. Username/password login keeps working alongside SSO, and so do API tokens and webhook ingress and delivery during a provider outage.
+Any standards-compliant OpenID Connect provider (Google Workspace, Microsoft Entra ID, Okta, Keycloak, Authentik, Zitadelle, …) can sign dashboard users in. There is no provider-specific code: Hookflare uses Authorization Code with PKCE, verifies the ID token, and never calls userinfo. Username/password login keeps working alongside SSO, and API tokens and webhook ingress and delivery keep working during a provider outage.
 
-SSO is configured per deployment through Worker vars and one secret:
+Admins (`users.manage`) manage any number of OIDC providers in Settings → SSO, without redeploying. Each provider has a display name (1–64 chars, unique), an issuer URL (unique, immutable after create; HTTPS, or HTTP only for `localhost`/`127.0.0.1`), a client ID (1–255 chars), a client secret (1–1024 chars, write-only; only a fingerprint is ever returned), and an enabled flag. The operator registers one redirect URI for all providers at each provider: `https://<host>/api/admin/v1/auth/sso/callback`.
 
-| Name | Kind | Meaning |
-| --- | --- | --- |
-| `OIDC_ISSUER` | var | Issuer URL, compared verbatim with the discovery document and the ID token `iss` |
-| `OIDC_CLIENT_ID` | var | Client ID registered at the provider |
-| `OIDC_CLIENT_SECRET` | secret | Client secret (confidential client) |
-| `OIDC_DISPLAY_NAME` | var | Button label, "Sign in with …". Defaults to `SSO` |
-| `OIDC_ADMIN_EMAILS` | var | Comma-separated emails that become admins on first SSO sign-in |
+Each provider has its own email allowlist (up to 1,000 addresses). Addresses are trimmed and lowercased, must contain `@`, be at most 254 characters, and match the [username rule](login.md#business-rules-and-current-behavior) (because an allowlisted address may become a username). Removing an address, disabling or deleting its provider, or unlinking a user cuts that path of access immediately: the affected users' sessions are deleted and their API tokens revoked in the same batch, and the live sign-in check fails their next session or token request when they have no password. Re-adding an address or re-enabling a provider revokes nothing and restores nothing. Disabling or deleting the only way the last admin can sign in is refused with `409 last_admin`.
 
-SSO is on when the issuer, client ID, and client secret are all set, and off when none of them is. Any partial combination is a misconfiguration and fails closed with `500 internal_error`. The issuer and every endpoint it advertises must use HTTPS; plain HTTP is accepted only for `localhost` and `127.0.0.1`, so a local fake provider works in development and end-to-end tests. The operator registers the redirect URI `https://<host>/api/admin/v1/auth/sso/callback` at the provider.
+The first sign-in of an allowlisted address with no matching user auto-creates a `viewer` user (`username` equals the email, no password, bound to the provider, subject, and email). Admins promote roles afterwards in the Users tab. The same person allowlisted on two providers gets one account, linked to whichever provider they used first; the other provider refuses with identity conflict until an admin unlinks.
 
-Each user can hold a password, SSO access, or both. SSO access is an `sso_email` assigned by an admin. All email handling is trimmed and lowercased: `sso_email`, `OIDC_ADMIN_EMAILS`, the uniqueness check, and the verified provider email are all compared in that form. The first successful SSO sign-in **binds** the user to the provider's issuer and subject; later sign-ins match on that binding, never on email. A user bound under one issuer is never re-bound automatically, so switching providers cannot hand an account to whoever holds the email at the new provider.
+A user can authenticate (session or API token) when enabled and either has a password, or is bound to a provider that is enabled and whose allowlist still contains the user's binding email. This live check runs in `findSessionActor` and `findTokenActor`. Setup is password only: `setup_required` is true while no user has a password or a stored SSO binding (not the live check), so disabling a provider never reopens setup. There is no SSO-based setup, no admin auto-creation from SSO, no role mapping, no group sync, no domain wildcards, no SAML/LDAP/SCIM, no single logout, and no SSO for API tokens.
 
-Resolution order for a verified identity (`email_verified: true` with a non-empty email is required):
+Resolution order for a verified identity (`email_verified: true`, non-empty email) at provider P:
 
-1. A user bound to this issuer and subject signs in, even if their provider email changed.
-2. Otherwise, a user whose `sso_email` equals the verified email and who is not yet bound gets bound and signs in.
-3. A user whose `sso_email` matches but is bound to a different subject or issuer is refused with an identity conflict; an admin resolves it by removing that user's SSO access and adding the same email again, which lets the next sign-in bind the new identity.
-4. Otherwise, if the email is in `OIDC_ADMIN_EMAILS`, a new admin is created: the username is the lowercased email (it must fit the [username rule](login.md#business-rules-and-current-behavior)), SSO access is set, and the identity is bound. The user, the `user.onboarded` audit row (marked `via: sso`), and the session are written in one batch, so concurrent first sign-ins create a single admin. An existing username without SSO access is never converted.
-5. Anything else is refused as not allowed. Disabled users are refused as disabled.
+1. If the email is not on P's allowlist, refuse `sso_not_allowed`.
+2. If a user is bound to `(P, subject)`, sign in (refuse `sso_disabled_user` when disabled). The binding email is updated when the verified email changed.
+3. Else, if a user exists whose username equals the email and who has no SSO binding, bind to `(P, subject, email)` and sign in (disabled → `sso_disabled_user`).
+4. Else, if a user with that username exists but is bound elsewhere, refuse `sso_identity_conflict`. An admin resolves it with Unlink SSO, after which step 3 applies.
+5. Else, create `username = email`, role `viewer`, no password, bound to `(P, subject, email)`; the user, the `user.onboarded` audit row (`via: sso`, `provider_id`), and the session are written in one batch, so concurrent first sign-ins create one user.
 
-The instance counts as set up once any user has a password **or** an `sso_email`, so unsetting the OIDC variables never reopens setup over SSO users. While it is set up, password setup refuses requests. With `OIDC_ADMIN_EMAILS` holding at least one valid email, password setup closes entirely (`409 setup_via_sso`), even while the other OIDC variables are missing or invalid, so deploying the vars before the client secret never leaves setup open to anyone: the setup screen offers only SSO, and the first listed person to sign in becomes admin. If SSO is misconfigured at that point, the password form is refused and the setup screen says SSO is not configured correctly. Listed admin emails keep working after setup as a break-glass way to create an admin when no admin can sign in; they never change an existing user's role or state.
+Error codes on `/login?sso_error=`: `sso_failed`, `sso_unavailable`, `sso_not_allowed`, `sso_disabled_user`, `sso_identity_conflict`. Only real protocol rejections map to `sso_failed`; network errors, non-JSON or HTML bodies, TLS/DNS failures, and unknown throws during discovery, JWKS, or token exchange map to `sso_unavailable`.
 
-An admin can set, change, or remove a user's SSO email. Any change unbinds the old identity and, in the same batch as the update, signs the user out everywhere, revokes their API tokens, and audits `user.sso_changed`. An SSO email already used by another user is refused (`409 sso_email_taken`). A changed SSO email that would leave no proven admin is refused (`409 last_admin`). A proven admin is an enabled admin with a password **or** a bound SSO identity; an SSO email that was never used does not count. SSO-only users can own API tokens and use the dashboard normally; their account menu says they sign in with SSO instead of showing a password-change form, and an admin password reset can give them a password as well. The users table shows each user's SSO email and whether it is bound or waiting for its first sign-in.
+Admin API (all `users.manage`) under `/sso-providers`: list providers with email and bound-user counts; create (secret required); patch name, client ID, client secret (omitted keeps the old one), and enabled (an issuer change is `400 invalid_request`); delete removes the provider, its allowlist, and clears every bound user's binding; allowlist list and replace (any invalid line rejects the whole request with `400` listing the bad lines). Every mutation writes one audit row (`sso_provider.created|updated|deleted|emails_changed`, `user.sso_unlinked`); secrets appear only as fingerprints. Disabling, deleting, allowlist removal, and unlinking that would leave no proven admin fail with `409 last_admin`. Unlink SSO on a user clears the binding and is audited. `GET /auth/state` returns `sso_providers: [{ id, name }]` for enabled providers. `GET /me` returns `has_password` and `sso_provider_name` (nullable).
 
-A provider outage affects only the SSO button. Turning SSO off does not end existing SSO sessions; to cut someone's access immediately, disable the user. Hookflare logout ends only the Hookflare session. There is no self-registration, no domain-based provisioning, no group/role sync, and no SSO for API tokens.
+The dashboard Settings → SSO tab (visible with `users.manage`) lists name, issuer, enabled toggle, email and bound-user counts, with Add/Edit, Emails, and Delete actions; shows the callback URI with a copy button; and confirms deletes with the bound-user count. The Users tab shows `SSO · <provider name> · <email>` when bound, with an Unlink SSO action. The login page shows one button per enabled provider above the password form. The setup page is password only.
 
 ## Design and interaction
 
-When SSO is on, the login page shows **Sign in with ‹display name›** above the password form. The button navigates to `GET /api/admin/v1/auth/sso/start?next=<path>`, which discovers the provider, generates `state`, `nonce`, and a PKCE verifier, stores them with `next` in a short-lived (10 minute) HttpOnly `hookflare_sso` cookie sealed with `SECRETS_KEY`, and redirects to the provider. The cookie is `SameSite=Lax` so it survives the provider's redirect back; the session cookie stays `SameSite=Strict`. The start route is rate limited per IP with the login limiter.
+`GET /api/admin/v1/auth/sso/:providerId/start` loads the enabled provider (`404` otherwise), rate-limits per IP, discovers, stores `state`, `nonce`, PKCE verifier, `next`, and `providerId` in the sealed `hookflare_sso` cookie, and redirects. `GET /api/admin/v1/auth/sso/callback` uses one URI for all providers; the provider comes from the sealed cookie, and the ID token must carry that provider's issuer. If the provider was disabled or deleted between start and callback, the callback fails with `sso_failed`. Discovery and JWKS are cached per provider id and issuer. Token exchange and verification are unchanged except for per-provider config.
 
-The provider redirects to `GET /api/admin/v1/auth/sso/callback`. Hookflare checks the sealed cookie and `state`, exchanges the code with the PKCE verifier and the client secret (`client_secret_basic`), and verifies the ID token signature against the provider's keys (RS256 or ES256), its issuer, audience, expiry (60 seconds of tolerance), and nonce. Scopes are `openid email`. A normal sign-in creates a session and redirects to `next` when it is a safe same-origin dashboard path, otherwise to `/`. On any failure the user lands on `/login` with an error code and no session: sign-in failed, provider unavailable, account not allowed, account disabled, or identity conflict. Provider error text never reaches the URL or the page. The callback never deletes the browser's previous session row (the Strict cookie is not sent on the provider's redirect); that row expires through the normal idle limit.
-
-`GET /api/admin/v1/auth/state` reports `sso: { display_name, setup_via_sso }`, or `sso: null` when SSO is off (older gateways omit the key, which the dashboard treats the same). While misconfigured, the state endpoint still answers `200` with `sso: null` and logs the misconfiguration; only the SSO routes fail closed.
+The client secret is sealed with `SECRETS_KEY` (`core/crypto.ts` `encryptSecret`/`decryptSecret`/`secretFingerprint`), AAD-bound to the provider id, following the alert-channels precedent. Mutations batch with redacted audit rows. Permissions are enforced per route with `requirePermission()`.
 
 ## Ideas, boundaries, and open work
 
-SAML, LDAP, SCIM, group/role sync from the provider, domain-based auto-provisioning, multiple providers in one deployment, single logout, and SSO for API tokens are not current features. Microsoft Entra configurations that omit `email_verified` need a later trust option. Cloudflare Access JWT login stays a separate idea (see [login](login.md#ideas-boundaries-and-open-work)).
+SAML, LDAP, SCIM, group/role sync, domain wildcards, multiple bindings per user, single logout, and SSO for API tokens are not current features. Microsoft Entra configurations that omit `email_verified` need a later trust option. Cloudflare Access JWT login stays a separate idea (see [login](login.md#ideas-boundaries-and-open-work)).
 
 ## Source and verification entry points
 
 The files below define this behavior and its tests.
 
+- [apps/gateway/src/core/db/schema.ts](../apps/gateway/src/core/db/schema.ts)
+- [apps/gateway/src/core/db/credential.ts](../apps/gateway/src/core/db/credential.ts)
+- [apps/gateway/src/core/db/sso-providers.ts](../apps/gateway/src/core/db/sso-providers.ts)
+- [apps/gateway/src/core/db/sso.ts](../apps/gateway/src/core/db/sso.ts)
+- [apps/gateway/src/core/sso-providers.ts](../apps/gateway/src/core/sso-providers.ts)
 - [apps/gateway/src/admin/auth/oidc-config.ts](../apps/gateway/src/admin/auth/oidc-config.ts)
 - [apps/gateway/src/admin/auth/oidc.ts](../apps/gateway/src/admin/auth/oidc.ts)
 - [apps/gateway/src/admin/auth/sso-cookie.ts](../apps/gateway/src/admin/auth/sso-cookie.ts)
 - [apps/gateway/src/admin/routes/sso.ts](../apps/gateway/src/admin/routes/sso.ts)
+- [apps/gateway/src/admin/routes/sso-providers.ts](../apps/gateway/src/admin/routes/sso-providers.ts)
 - [apps/gateway/src/admin/safe-next.ts](../apps/gateway/src/admin/safe-next.ts)
-- [apps/gateway/src/core/db/sso.ts](../apps/gateway/src/core/db/sso.ts)
-- [apps/gateway/src/core/db/credential.ts](../apps/gateway/src/core/db/credential.ts)
 - [apps/gateway/src/admin/routes/auth.ts](../apps/gateway/src/admin/routes/auth.ts)
+- [apps/gateway/src/admin/routes/me.ts](../apps/gateway/src/admin/routes/me.ts)
 - [apps/dashboard/src/components/SsoButton.tsx](../apps/dashboard/src/components/SsoButton.tsx)
+- [apps/dashboard/src/pages/settings/SsoTab.tsx](../apps/dashboard/src/pages/settings/SsoTab.tsx)
+- [apps/dashboard/src/pages/settings/SsoProviderDialog.tsx](../apps/dashboard/src/pages/settings/SsoProviderDialog.tsx)
+- [apps/dashboard/src/pages/settings/SsoAllowlistDialog.tsx](../apps/dashboard/src/pages/settings/SsoAllowlistDialog.tsx)
+- [apps/gateway/tests/core/db/sso-providers.test.ts](../apps/gateway/tests/core/db/sso-providers.test.ts)
+- [apps/gateway/tests/core/sso-providers.test.ts](../apps/gateway/tests/core/sso-providers.test.ts)
 - [apps/gateway/tests/admin/auth/oidc-config.test.ts](../apps/gateway/tests/admin/auth/oidc-config.test.ts)
 - [apps/gateway/tests/admin/auth/oidc.test.ts](../apps/gateway/tests/admin/auth/oidc.test.ts)
 - [apps/gateway/tests/admin/auth/sso-cookie.test.ts](../apps/gateway/tests/admin/auth/sso-cookie.test.ts)
 - [apps/gateway/tests/core/db/sso.test.ts](../apps/gateway/tests/core/db/sso.test.ts)
 - [apps/gateway/tests/core/db/credential.test.ts](../apps/gateway/tests/core/db/credential.test.ts)
 - [apps/gateway/tests/admin/routes/sso.test.ts](../apps/gateway/tests/admin/routes/sso.test.ts)
+- [apps/gateway/tests/admin/routes/sso-providers.test.ts](../apps/gateway/tests/admin/routes/sso-providers.test.ts)
 - [apps/gateway/tests/admin/safe-next.test.ts](../apps/gateway/tests/admin/safe-next.test.ts)
 - [apps/dashboard/src/pages/LoginPage.tsx](../apps/dashboard/src/pages/LoginPage.tsx)
 - [apps/dashboard/src/pages/SetupPage.tsx](../apps/dashboard/src/pages/SetupPage.tsx)
 - [apps/dashboard/tests/pages/LoginPage.test.tsx](../apps/dashboard/tests/pages/LoginPage.test.tsx)
 - [apps/dashboard/tests/pages/SetupPage.test.tsx](../apps/dashboard/tests/pages/SetupPage.test.tsx)
 - [apps/dashboard/tests/components/SsoButton.test.tsx](../apps/dashboard/tests/components/SsoButton.test.tsx)
+- [apps/dashboard/tests/pages/settings/SsoTab.test.tsx](../apps/dashboard/tests/pages/settings/SsoTab.test.tsx)
 - [tools/fake-oidc/src/server.mjs](../tools/fake-oidc/src/server.mjs)
 - [apps/dashboard/tests/e2e/sso.spec.ts](../apps/dashboard/tests/e2e/sso.spec.ts)

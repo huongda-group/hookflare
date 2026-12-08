@@ -34,13 +34,7 @@ In commands below, replace `<config>`, `<db-name>`, `<backup-prefix>`, and `<ver
 
    Set a Turnstile widget's public `TURNSTILE_SITE_KEY` in config and its `TURNSTILE_SECRET_KEY` through `wrangler secret put`. Both set means enforced; neither means off; one alone fails closed. Local development uses `apps/gateway/.dev.vars.example`, never committed real credentials.
 
-   To offer single sign-on, set the OIDC vars in config (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_DISPLAY_NAME`, and, to bootstrap the first admin, `OIDC_ADMIN_EMAILS`) and store the provider secret:
-
-   ```bash
-   pnpm exec wrangler secret put OIDC_CLIENT_SECRET --config <config>
-   ```
-
-   Register the redirect URI `https://<worker-host>/api/admin/v1/auth/sso/callback` at the provider. SSO is on only when the issuer, client ID, and secret are all set; any partial combination fails closed. Confirm `GET https://<worker-host>/api/admin/v1/auth/state` reports the `sso` block before opening the URL. See [single sign-on](sso.md).
+   To offer single sign-on, create the first admin below, then add providers in Settings → SSO (see [single sign-on](sso.md)). Register the redirect URI `https://<worker-host>/api/admin/v1/auth/sso/callback` at each provider; it is the same URI for all providers. Confirm `GET https://<worker-host>/api/admin/v1/auth/state` lists `sso_providers` before opening the URL.
 4. Deploy the sink: `pnpm --filter sink run deploy`. First gateway deploy: `node scripts/deploy.mjs --config <config> --skip-smoke`. When the Worker does not exist yet (`wrangler deployments list` fails with API error 10007), the script records `previousVersion: "none"` and lists no Worker rollback. Any other restore-point failure stops the deploy: inspect it; do not claim deployment succeeded or bypass it silently.
 5. Open the Worker URL and create the first admin immediately, before the URL is public — setup is first-come and needs no token, and it closes once a password-bearing account exists. Create an admin API token for smoke automation in Settings → Users (on your own row, or on a dedicated automation admin). Store it securely, export it as `HOOKFLARE_API_TOKEN`, set `SINK_URL` and the environment's smoke URL variable, then run smoke.
 
@@ -181,17 +175,9 @@ Start with `/healthz`, the latest deploy record, and `pnpm exec wrangler tail --
 
 If any admin session/token works, reset the target password or correct their role, disabled state, or SSO access in Settings → Users. Admin password changes and SSO access changes revoke that user's sessions and API tokens; reissue automation credentials deliberately. Changing or removing SSO access unbinds the old identity, and only enabled admins with a password or a bound SSO identity count toward the last-admin rule, so the dashboard refuses a change that would leave no sign-in-capable admin.
 
-If admins are locked out but the provider still works, add a reachable admin email to `OIDC_ADMIN_EMAILS` and deploy. That person signs in through SSO and becomes a new admin (break-glass account creation). Listed emails never change existing users.
-
 If the provider is temporarily down, password users keep working and SSO users wait; do not reconfigure anything.
 
-If the provider is gone and no admin has a password, clear SSO access on the admin rows:
-
-```bash
-pnpm exec wrangler d1 execute <db-name> --remote --config <config> --command "UPDATE users SET sso_email = NULL, sso_issuer = NULL, sso_subject = NULL WHERE role = 'admin'"
-```
-
-If no user then has a password or SSO access, `/auth/state` reports `setup_required: true` again. Password setup additionally requires `OIDC_ADMIN_EMAILS` to be empty (otherwise setup answers `setup_via_sso`), so unset that var and redeploy, or set a password directly instead. Record a recovery point, keep the Worker URL private until the new admin exists, and complete setup before exposing the URL. Alternatively, set a known password hash on one admin row. The script below writes the statement to a file in the project's PBKDF2-SHA256 format, so the hash's `$` separators never pass through a shell; replace the arguments, prefer a throwaway password, and rotate it right after recovery:
+If no admin can sign in, write a password hash onto an admin row through a SQL file, then sign in with the password and fix providers in the dashboard. Record a recovery point, keep the Worker URL private until the new admin exists, and complete setup before exposing the URL. Prefer a throwaway password and rotate it right after recovery. The script below writes the statement to a file in the project's PBKDF2-SHA256 format, so the hash's `$` separators never pass through a shell; replace the arguments:
 
 ```bash
 node -e "const [,u,p]=process.argv;const c=require('node:crypto');const s=c.randomBytes(16);const k=c.pbkdf2Sync(p,s,100000,32,'sha256');const h=['pbkdf2-sha256','100000',s.toString('base64'),k.toString('base64')].join(String.fromCharCode(36));require('node:fs').writeFileSync('set-password.sql','UPDATE users SET password_hash = '+String.fromCharCode(39)+h+String.fromCharCode(39)+', password_changed_at = '+Date.now()+' WHERE username = '+String.fromCharCode(39)+u.replaceAll(String.fromCharCode(39),String.fromCharCode(39,39))+String.fromCharCode(39)+';')" '<admin-username>' '<new-password>'
@@ -201,13 +187,7 @@ rm set-password.sql
 
 If all admin access is lost and no SSO recovery applies, inspect usernames, roles, disabled state, and whether a password exists without dumping hashes. Last-resort onboarding recovery clears all password hashes, so every user loses login access: record a recovery point, keep the Worker URL private until the new admin is created, and explicitly choose this account-wide action before running `UPDATE users SET password_hash = NULL`. Create the admin through `/setup`, restore user passwords, revoke old sessions and tokens, and verify real admin access. There is no token-based recovery — back up D1 or reset credentials directly in the database.
 
-Rebinding every user after switching providers is a deliberate operator step, not recovery: after changing `OIDC_ISSUER`, clear every binding so each user re-binds by SSO email on their next sign-in, accepting trust in the new provider's emails:
-
-```bash
-pnpm exec wrangler d1 execute <db-name> --remote --config <config> --command "UPDATE users SET sso_issuer = NULL, sso_subject = NULL"
-```
-
-Rotating the OIDC client secret needs no database work: store the new value with `pnpm exec wrangler secret put OIDC_CLIENT_SECRET --config <config>` and redeploy. Enabling SSO later is the same two steps as setup (vars plus secret plus redeploy). Turning SSO off leaves existing SSO sessions valid until they expire; to cut someone's access immediately, disable the user. See [login](login.md), [users](users.md), and [single sign-on](sso.md).
+To move to a new issuer, create a new provider (issuers are immutable). To rotate a client secret, edit the provider in Settings → SSO. Disabling or deleting a provider, removing an allowlist email, or unlinking a user signs the affected users out and revokes their tokens immediately. See [login](login.md), [users](users.md), and [single sign-on](sso.md).
 
 ## Drills
 
