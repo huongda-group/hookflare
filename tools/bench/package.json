@@ -12,8 +12,8 @@
 		"test:coverage": "vitest run --coverage"
 	},
 	"devDependencies": {
-		"@vitest/coverage-istanbul": "5.1.1",
+		"@vitest/coverage-istanbul": "5.1.2",
 		"typescript": "7.0.2",
-		"vitest": "^5.1.1"
+		"vitest": "^5.1.2"
 	}
 }
