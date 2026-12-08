@@ -7,7 +7,8 @@ import type { ZodError } from "zod";
 import type { AppBindings } from "../../app";
 import { auditInsertIfChanged } from "../../core/audit";
 import { readCappedBody } from "../../core/body";
-import { canSignInSql, setupDoneSql } from "../../core/db/credential";
+import { setupDoneSql } from "../../core/db/credential";
+import { listEnabledProviderOptions } from "../../core/db/sso-providers";
 import { sessions, users } from "../../core/db/schema";
 import {
 	deleteSessionStmt,
@@ -17,7 +18,6 @@ import {
 } from "../../core/db/sessions";
 import { getUser } from "../../core/db/users";
 import type { Db } from "../../deps";
-import { oidcAdminEmails, oidcConfig } from "../auth/oidc-config";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { randomToken, sha256Hex } from "../auth/secrets";
 import {
@@ -184,25 +184,15 @@ export function authRoutes() {
 		const existing = await c.var.deps.db
 			.select({ username: users.username })
 			.from(users)
-			.where(canSignInSql)
+			.where(setupDoneSql)
 			.limit(1)
 			.get();
 		const config = turnstileConfig(c.env);
-		const oidc = oidcConfig(c.env);
-		const sso: AuthState["sso"] =
-			oidc.mode === "on"
-				? {
-						display_name: oidc.displayName,
-						setup_via_sso: oidc.adminEmails.size > 0,
-					}
-				: null;
-		if (oidc.mode === "misconfigured") {
-			c.var.logger.warn("admin.oidc_misconfigured", {});
-		}
+		const sso_providers = await listEnabledProviderOptions(c.var.deps.db);
 		return c.json({
 			setup_required: existing === undefined,
 			turnstile_site_key: config.mode === "on" ? config.siteKey : null,
-			sso,
+			sso_providers,
 		} satisfies AuthState);
 	});
 
@@ -210,9 +200,6 @@ export function authRoutes() {
 
 	routes.post("/setup", async (c) => {
 		if (!isSameOrigin(c)) return c.json({ error: "bad_origin" }, 403);
-		if (oidcAdminEmails(c.env).size > 0) {
-			return c.json({ error: "setup_via_sso" }, 409);
-		}
 		if (!(await underLimit(c))) {
 			return c.json({ error: "too_many_attempts" }, 429);
 		}

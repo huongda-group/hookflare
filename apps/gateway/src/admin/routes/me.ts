@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { AppBindings } from "../../app";
 import { auditInsertIfChanged } from "../../core/audit";
 import { hasProject } from "../../core/db/projects";
+import { getSsoProvider } from "../../core/db/sso-providers";
 import { users } from "../../core/db/schema";
 import { deleteUserSessionsStmt } from "../../core/db/sessions";
 import { getUser } from "../../core/db/users";
@@ -19,13 +20,16 @@ export function meRoutes() {
 		const existing = await getUser(c.var.deps.db, actor.username);
 		/* istanbul ignore next */
 		if (!existing) return c.json({ error: "unauthorized" }, 401);
+		const provider = existing.ssoProviderId
+			? await getSsoProvider(c.var.deps.db, existing.ssoProviderId)
+			: undefined;
 		return c.json({
 			username: actor.username,
 			role: actor.role,
 			permissions: permissionsOf(actor.role),
 			project_required: !(await hasProject(c.var.deps.db)),
 			has_password: existing.passwordHash !== null,
-			sso_email: existing.ssoEmail,
+			sso_provider_name: provider?.name ?? null,
 		} satisfies Me);
 	});
 

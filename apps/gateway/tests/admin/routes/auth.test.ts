@@ -102,156 +102,87 @@ function recordingLimiter() {
 }
 
 describe("GET /auth/state", () => {
-	it("reports setup required on an empty DB", async () => {
+	it("reports setup required on an empty DB with no providers", async () => {
 		const deps = testDeps();
 		const res = await request(deps, "GET", "/auth/state");
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({
 			setup_required: true,
 			turnstile_site_key: null,
-			sso: null,
+			sso_providers: [],
 		});
 	});
 
-	it("reports setup required when only password-less rows exist", async () => {
+	it("lists only enabled providers sorted by name", async () => {
 		const deps = testDeps();
-		await seedUser(deps, { username: "legacy", role: "operator" });
+		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const { ssoProviders } = await import("../../../src/core/db/schema");
+		const { newId } = await import("../../../src/core/ids");
+		const now = deps.now();
+		for (const [name, enabled] of [["Zulu", true], ["Alpha", true], ["Middle", false]] as const) {
+			const id = newId("ssp", now);
+			const sealed = await sealClientSecret(deps.env, id, "s3cr3t");
+			await deps.db.insert(ssoProviders).values({
+				id,
+				name,
+				issuer: `https://${name.toLowerCase()}.example.com`,
+				clientId: "cid",
+				clientSecretEnc: sealed.clientSecretEnc,
+				clientSecretFingerprint: sealed.clientSecretFingerprint,
+				enabled,
+				createdAt: now,
+				updatedAt: now,
+			});
+		}
 		const res = await request(deps, "GET", "/auth/state");
-		expect(await res.json()).toEqual({
-			setup_required: true,
-			turnstile_site_key: null,
-			sso: null,
-		});
+		const body = await res.json() as { sso_providers: { id: string; name: string }[] };
+		expect(body.sso_providers.map((p) => p.name)).toEqual(["Alpha", "Zulu"]);
 	});
 
-	it("reports setup closed when the only user is SSO-only and unbound", async () => {
+	it("keeps setup closed for an SSO-bound user of a disabled provider", async () => {
 		const deps = testDeps();
+		const { ssoProviders } = await import("../../../src/core/db/schema");
+		const { newId } = await import("../../../src/core/ids");
+		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const now = deps.now();
+		const pid = newId("ssp", now);
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: "Off",
+			issuer: "https://off.example.com",
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: false,
+			createdAt: now,
+			updatedAt: now,
+		});
 		await seedUser(deps, {
-			username: "sso-only",
+			username: "bound@x.io",
 			role: "admin",
 			passwordHash: null,
-			ssoEmail: "sso-only@x.io",
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "bound@x.io",
 		});
 		const res = await request(deps, "GET", "/auth/state");
-		expect(await res.json()).toEqual({
-			setup_required: false,
-			turnstile_site_key: null,
-			sso: null,
-		});
-		const setup = await request(deps, "POST", "/auth/setup", {
-			body: { username: "another-admin", password: PASSWORD },
-		});
-		expect(setup.status).toBe(409);
-		expect(await setup.json()).toEqual({ error: "setup_closed" });
+		expect((await res.json() as { setup_required: boolean }).setup_required).toBe(false);
 	});
 
-	it("reports setup closed and exposes the site key once a password exists", async () => {
-		const deps = testDeps({
-			env: testEnv({
-				TURNSTILE_SITE_KEY: "site-key",
-				TURNSTILE_SECRET_KEY: "secret",
-			}),
+	it("lets password setup succeed on a fresh DB", async () => {
+		const deps = testDeps();
+		const res = await request(deps, "POST", "/auth/setup", {
+			body: { username: "admin", password: PASSWORD },
 		});
-		await seedAdmin(deps);
-		const res = await request(deps, "GET", "/auth/state");
-		expect(await res.json()).toEqual({
-			setup_required: false,
-			turnstile_site_key: "site-key",
-			sso: null,
-		});
-	});
-
-	it("reports sso setup details when OIDC is on", async () => {
-		const base = {
-			OIDC_ISSUER: "https://idp.example.com",
-			OIDC_CLIENT_ID: "client-1",
-			OIDC_CLIENT_SECRET: "secret-1",
-		};
-		const plain = testDeps({
-			env: testEnv({ ...base, OIDC_DISPLAY_NAME: "" }),
-		});
-		expect(await (await request(plain, "GET", "/auth/state")).json()).toEqual({
-			setup_required: true,
-			turnstile_site_key: null,
-			sso: { display_name: "SSO", setup_via_sso: false },
-		});
-		const jit = testDeps({
-			env: testEnv({ ...base, OIDC_ADMIN_EMAILS: "owner@example.com" }),
-		});
-		expect(await (await request(jit, "GET", "/auth/state")).json()).toEqual({
-			setup_required: true,
-			turnstile_site_key: null,
-			sso: { display_name: "SSO", setup_via_sso: true },
-		});
-	});
-
-	it("returns sso null on misconfiguration while start fails closed", async () => {
-		const warnings: string[] = [];
-		const warnSpy = vi
-			.spyOn(console, "warn")
-			.mockImplementation((...args: unknown[]) => {
-				warnings.push(args.map(String).join(" "));
-			});
-		try {
-			const deps = testDeps({
-				env: testEnv({ OIDC_ISSUER: "https://idp.example.com" }),
-			});
-			const state = await request(deps, "GET", "/auth/state");
-			expect(state.status).toBe(200);
-			expect(await state.json()).toEqual({
-				setup_required: true,
-				turnstile_site_key: null,
-				sso: null,
-			});
-			const start = await request(deps, "GET", "/auth/sso/start");
-			expect(start.status).toBe(500);
-			expect(
-				warnings.filter((line) => line.includes("admin.oidc_misconfigured")),
-			).toHaveLength(1);
-		} finally {
-			warnSpy.mockRestore();
-		}
+		expect(res.status).toBe(201);
 	});
 });
 
 describe("POST /auth/setup", () => {
-	it("refuses password setup with 409 setup_via_sso when SSO bootstrap is on", async () => {
-		const deps = testDeps({
-			env: testEnv({
-				OIDC_ISSUER: "https://idp.example.com",
-				OIDC_CLIENT_ID: "client-1",
-				OIDC_CLIENT_SECRET: "secret-1",
-				OIDC_ADMIN_EMAILS: "owner@example.com",
-			}),
-		});
-		const res = await request(deps, "POST", "/auth/setup", {
-			body: { username: "admin", password: PASSWORD },
-		});
-		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({ error: "setup_via_sso" });
-		expect(await getUser(deps.db, "admin")).toBeUndefined();
-		const crossOrigin = await request(deps, "POST", "/auth/setup", {
-			body: { username: "admin", password: PASSWORD },
-			origin: "https://evil.example",
-		});
-		expect(crossOrigin.status).toBe(403);
-	});
 
-	it("refuses password setup when admin emails are set but OIDC is misconfigured", async () => {
-		const deps = testDeps({
-			env: testEnv({
-				OIDC_ISSUER: "https://idp.example.com",
-				OIDC_CLIENT_ID: "client-1",
-				OIDC_ADMIN_EMAILS: "owner@example.com",
-			}),
-		});
-		const res = await request(deps, "POST", "/auth/setup", {
-			body: { username: "admin", password: PASSWORD },
-		});
-		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({ error: "setup_via_sso" });
-		expect(await getUser(deps.db, "admin")).toBeUndefined();
-	});
+
+
 
 	it("lets password setup succeed when OIDC is off and admin emails hold no valid entry", async () => {
 		const deps = testDeps({

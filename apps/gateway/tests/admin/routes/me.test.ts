@@ -58,24 +58,41 @@ describe("GET /me", () => {
 		);
 	});
 
-	it("reports password and SSO credentials", async () => {
+	it("reports password and SSO provider name", async () => {
 		const deps = testDeps();
 		const api = await adminApp(deps, { role: "viewer" });
 		const passwordMe = await api.request("GET", "/me");
 		expect(await passwordMe.json()).toMatchObject({
 			has_password: true,
-			sso_email: null,
+			sso_provider_name: null,
 		});
+		const { ssoProviders } = await import("../../../src/core/db/schema");
+		const { newId } = await import("../../../src/core/ids");
+		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const { ssoAllowedEmails } = await import("../../../src/core/db/schema");
+		const pid = newId("ssp", deps.now());
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: "Acme",
+			issuer: "https://acme.example.com",
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: true,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		await deps.db.insert(ssoAllowedEmails).values({ providerId: pid, email: "a@x.io", createdAt: deps.now() });
 		const username = uniqueUsername("sso");
-		const email = `${username}@example.com`;
 		await deps.db.insert(users).values({
 			username,
 			role: "viewer",
 			passwordHash: null,
 			passwordChangedAt: null,
-			ssoEmail: email,
-			ssoIssuer: null,
-			ssoSubject: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "a@x.io",
 			createdAt: deps.now(),
 			updatedAt: deps.now(),
 			disabledAt: null,
@@ -89,7 +106,7 @@ describe("GET /me", () => {
 		const ssoMe = await withCookie(deps, token);
 		expect(await ssoMe.json()).toMatchObject({
 			has_password: false,
-			sso_email: email,
+			sso_provider_name: "Acme",
 		});
 	});
 });
