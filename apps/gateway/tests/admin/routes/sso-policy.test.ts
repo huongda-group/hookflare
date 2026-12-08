@@ -159,7 +159,35 @@ describe("sso policy", () => {
 			updated_at: null,
 			sso_admin_ready: false,
 			password_only_users: 1,
+			requester_keeps_access: false,
 		});
+	});
+
+	it("reports that an SSO-bound requester keeps access", async () => {
+		const deps = testDeps({ now: () => T0 });
+		await seedSsoUser(deps, "sso@x.io");
+		const ssoApi = await adminApp(deps, {
+			role: "admin",
+			username: "sso@x.io",
+		});
+		const res = await ssoApi.request("GET", POLICY);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ requester_keeps_access: true });
+	});
+
+	it("reports that a requester bound to a disabled provider loses access", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const providerId = await seedSsoUser(deps, "sso@x.io");
+		const ssoApi = await adminApp(deps, {
+			role: "admin",
+			username: "sso@x.io",
+		});
+		await deps.db
+			.update(ssoProviders)
+			.set({ enabled: false })
+			.where(eq(ssoProviders.id, providerId));
+		const res = await ssoApi.request("GET", POLICY);
+		expect(await res.json()).toMatchObject({ requester_keeps_access: false });
 	});
 
 	it("refuses without an SSO admin", async () => {
@@ -190,6 +218,7 @@ describe("sso policy", () => {
 			updated_at: T0,
 			sso_admin_ready: true,
 			password_only_users: 2,
+			requester_keeps_access: false,
 		});
 		expect(await access(deps, "pw-viewer")).toEqual({
 			sessions: 0,

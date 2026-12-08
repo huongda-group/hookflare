@@ -1,6 +1,6 @@
 import { putSsoPolicyRequest, type SsoPolicy } from "@hookflare/shared";
 import { sql } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { AppBindings } from "../../app";
 import {
 	canSignInSql,
@@ -26,7 +26,7 @@ async function countUsers(db: Db, where: ReturnType<typeof sql>) {
 	return row!.n;
 }
 
-async function readPolicy(db: Db): Promise<SsoPolicy> {
+async function readPolicy(db: Db, requester: string): Promise<SsoPolicy> {
 	const setting = await readSetting(db, PASSWORD_LOGIN_SETTING);
 	return {
 		password_login: setting.value.enabled,
@@ -40,6 +40,11 @@ async function readPolicy(db: Db): Promise<SsoPolicy> {
 			db,
 			sql`disabled_at IS NULL AND password_hash IS NOT NULL AND NOT ${ssoSignInSql}`,
 		),
+		requester_keeps_access:
+			(await countUsers(
+				db,
+				sql`username = ${requester} AND disabled_at IS NULL AND ${ssoSignInSql}`,
+			)) > 0,
 	};
 }
 
@@ -47,7 +52,12 @@ export function ssoPolicyRoutes() {
 	const routes = new Hono<AppBindings>();
 	const guard = requirePermission("users.manage");
 
-	routes.get("/", guard, async (c) => c.json(await readPolicy(c.var.deps.db)));
+	const requesterOf = (c: Context<AppBindings>) =>
+		c.var.actor?.username ?? /* istanbul ignore next */ "";
+
+	routes.get("/", guard, async (c) =>
+		c.json(await readPolicy(c.var.deps.db, requesterOf(c))),
+	);
 
 	routes.put("/", guard, async (c) => {
 		const body = await readJson(c, putSsoPolicyRequest);
@@ -55,7 +65,8 @@ export function ssoPolicyRoutes() {
 		const { db, now } = c.var.deps;
 		const { password_login: enabled, version, reason } = body.value;
 		const before = await readSetting(db, PASSWORD_LOGIN_SETTING);
-		if (before.value.enabled === enabled) return c.json(await readPolicy(db));
+		if (before.value.enabled === enabled)
+			return c.json(await readPolicy(db, requesterOf(c)));
 		const ts = Math.max(now(), (version ?? 0) + 1);
 		const conflictGuard = db.insert(settings).select(
 			db
@@ -100,7 +111,7 @@ export function ssoPolicyRoutes() {
 				return c.json({ error: "last_admin" }, 409);
 			throw err;
 		}
-		return c.json(await readPolicy(db));
+		return c.json(await readPolicy(db, requesterOf(c)));
 	});
 
 	return routes;

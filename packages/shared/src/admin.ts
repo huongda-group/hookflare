@@ -589,6 +589,7 @@ export type SsoPolicy = {
 	updated_at: number | null;
 	sso_admin_ready: boolean;
 	password_only_users: number;
+	requester_keeps_access: boolean;
 };
 export type ApiToken = {
 	id: string;
