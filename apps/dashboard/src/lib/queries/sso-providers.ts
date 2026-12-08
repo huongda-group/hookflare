@@ -1,4 +1,4 @@
-import type { SsoAllowlist, SsoProvider } from "@hookflare/shared";
+import type { SsoAllowlist, SsoPolicy, SsoProvider } from "@hookflare/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/queries/keys";
@@ -64,5 +64,21 @@ export function usePutSsoAllowlist(id: string) {
 			qc.setQueryData(qk.ssoProviders.emails(id), data);
 			void invalidate();
 		},
+	});
+}
+
+export function useSsoPolicy() {
+	return useQuery({
+		queryKey: qk.ssoProviders.policy,
+		queryFn: () => api.get<SsoPolicy>("/sso-providers/policy"),
+	});
+}
+
+export function usePutSsoPolicy() {
+	const invalidate = useInvalidateSso();
+	return useMutation({
+		mutationFn: (body: Record<string, unknown>) =>
+			api.put<SsoPolicy>("/sso-providers/policy", body),
+		onSuccess: () => invalidate(),
 	});
 }

@@ -502,6 +502,29 @@ describe("AppShell", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("hides Change password while SSO-only", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: null,
+					sso_providers: [],
+					password_login: false,
+				}),
+			),
+		);
+		const { user } = renderApp("/", { role: "viewer" });
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Account: viewer@example.com, viewer",
+			}),
+		);
+		const menu = await screen.findByRole("menu");
+		expect(
+			within(menu).queryByRole("menuitem", { name: "Change password" }),
+		).not.toBeInTheDocument();
+	});
+
 	it("keeps the password form for password users", async () => {
 		const { user } = renderApp("/", { role: "viewer" });
 		await selectAccountAction(user, "Change password");

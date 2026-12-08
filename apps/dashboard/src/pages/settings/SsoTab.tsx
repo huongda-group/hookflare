@@ -17,6 +17,7 @@ import {
 	useSsoProviders,
 } from "@/lib/queries/sso-providers";
 import { SsoAllowlistDialog } from "./SsoAllowlistDialog";
+import { SsoPolicySwitch } from "./SsoPolicySwitch";
 import { SsoProviderDialog } from "./SsoProviderDialog";
 import { ssoErrorText } from "./ssoErrorText";
 
@@ -81,6 +82,7 @@ export function SsoTab() {
 			title="Single sign-on"
 			description="Manage OpenID Connect providers and their email allowlists."
 		>
+			<SsoPolicySwitch />
 			<div className="flex items-center justify-between gap-3">
 				<span className="text-sm text-muted-foreground">{callbackUrl}</span>
 				<Button variant="outline" size="sm" onClick={copyCallback}>

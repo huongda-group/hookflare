@@ -86,7 +86,10 @@ export function LoginPage({ next }: { next?: string }) {
 			} catch (err) {
 				setToken(null);
 				setResetKey((k) => k + 1);
-				if (err instanceof ApiError && err.status === 401) {
+				if (err instanceof ApiError && err.code === "password_login_disabled") {
+					setError("Password sign-in is disabled. Use SSO.");
+					void qc.invalidateQueries({ queryKey: qk.authState });
+				} else if (err instanceof ApiError && err.status === 401) {
 					setError("Invalid username or password");
 				} else if (err instanceof ApiError && err.status === 429) {
 					setError("Too many attempts, try again in a minute");
@@ -99,6 +102,7 @@ export function LoginPage({ next }: { next?: string }) {
 			focusFirstInvalidField(FIELD_IDS, (name) => name in submitErrors);
 		},
 	);
+	const passwordLoginOff = state?.password_login === false;
 	const blocked = authPending || authFailed;
 	return (
 		<AuthLayout
@@ -143,49 +147,51 @@ export function LoginPage({ next }: { next?: string }) {
 					<AlertDescription>{ssoAlert}</AlertDescription>
 				</Alert>
 			) : null}
-			<form onSubmit={submit} className="space-y-5">
-				<FormField htmlFor="login-username" label="Username">
-					<Input
-						id="login-username"
-						autoComplete="username"
-						{...form.register("username")}
-					/>
-					<FieldError message={errors.username?.message} />
-				</FormField>
-				<PasswordField
-					id="login-password"
-					label="Password"
-					autoComplete="current-password"
-					{...form.register("password")}
-				>
-					<FieldError message={errors.password?.message} />
-				</PasswordField>
-				{blocked ? null : (
-					<TurnstileWidget
-						siteKey={siteKey}
-						action="login"
-						onToken={setToken}
-						resetKey={resetKey}
-					/>
-				)}
-				{error && (
-					<Alert variant="destructive">
-						<AlertDescription>{error}</AlertDescription>
-					</Alert>
-				)}
-				<FieldError message={errors.root?.message} />
-				<Button
-					type="submit"
-					className="mt-2 h-11 w-full"
-					disabled={
-						form.formState.isSubmitting ||
-						blocked ||
-						(siteKey !== null && token === null)
-					}
-				>
-					{form.formState.isSubmitting ? "Signing in…" : "Sign in"}
-				</Button>
-			</form>
+			{passwordLoginOff ? null : (
+				<form onSubmit={submit} className="space-y-5">
+					<FormField htmlFor="login-username" label="Username">
+						<Input
+							id="login-username"
+							autoComplete="username"
+							{...form.register("username")}
+						/>
+						<FieldError message={errors.username?.message} />
+					</FormField>
+					<PasswordField
+						id="login-password"
+						label="Password"
+						autoComplete="current-password"
+						{...form.register("password")}
+					>
+						<FieldError message={errors.password?.message} />
+					</PasswordField>
+					{blocked ? null : (
+						<TurnstileWidget
+							siteKey={siteKey}
+							action="login"
+							onToken={setToken}
+							resetKey={resetKey}
+						/>
+					)}
+					{error && (
+						<Alert variant="destructive">
+							<AlertDescription>{error}</AlertDescription>
+						</Alert>
+					)}
+					<FieldError message={errors.root?.message} />
+					<Button
+						type="submit"
+						className="mt-2 h-11 w-full"
+						disabled={
+							form.formState.isSubmitting ||
+							blocked ||
+							(siteKey !== null && token === null)
+						}
+					>
+						{form.formState.isSubmitting ? "Signing in…" : "Sign in"}
+					</Button>
+				</form>
+			)}
 		</AuthLayout>
 	);
 }

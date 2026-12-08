@@ -432,3 +432,43 @@ describe("LoginPage single sign-on", () => {
 		expect(screen.queryByText(ssoText)).not.toBeInTheDocument();
 	});
 });
+
+describe("LoginPage SSO-only", () => {
+	it("hides the password form when password login is off", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: "1x00000000000000000000AA",
+					sso_providers: [{ id: "ssp_1", name: "Fake IdP" }],
+					password_login: false,
+				}),
+			),
+		);
+		renderApp("/login");
+		expect(await screen.findByText(/Fake IdP/)).toBeInTheDocument();
+		expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Sign in" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("maps 403 password_login_disabled", async () => {
+		server.use(
+			http.post(apiUrl("/auth/login"), () =>
+				HttpResponse.json(
+					{ error: "password_login_disabled" },
+					{ status: 403 },
+				),
+			),
+		);
+		const { user } = renderApp("/login");
+		await user.type(await screen.findByLabelText("Username"), "admin");
+		await user.type(screen.getByLabelText("Password"), "correct-horse-battery");
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(
+			await screen.findByText("Password sign-in is disabled. Use SSO."),
+		).toBeInTheDocument();
+	});
+});

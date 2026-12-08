@@ -41,6 +41,7 @@ export const DEFAULT_AUTH_STATE = {
 	setup_required: false,
 	turnstile_site_key: null,
 	sso_providers: [],
+	password_login: true,
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -77,6 +78,14 @@ const empty = { data: [], next_cursor: null };
 export const server = setupServer(
 	http.get(apiUrl("/me"), () => HttpResponse.json(meFor("admin"))),
 	http.get(apiUrl("/auth/state"), () => HttpResponse.json(DEFAULT_AUTH_STATE)),
+	http.get(apiUrl("/sso-providers/policy"), () =>
+		HttpResponse.json({
+			password_login: true,
+			updated_at: null,
+			sso_admin_ready: true,
+			password_only_users: 0,
+		}),
+	),
 	http.post(
 		apiUrl("/auth/login"),
 		() => new HttpResponse(null, { status: 204 }),
