@@ -8,13 +8,6 @@ const SHARED_VARS = [
 	"--var TURNSTILE_SECRET_KEY:1x0000000000000000000000000000000AA",
 	"--var SECRETS_KEY:ptOEPIGX3zAeX8aB1D0Fak+xg9RDepObO/sBwFUrRXI=",
 ].join(" ");
-const SSO_VARS = [
-	`--var OIDC_ISSUER:http://127.0.0.1:${FAKE_OIDC_PORT}`,
-	"--var OIDC_CLIENT_ID:hookflare-e2e",
-	"--var OIDC_CLIENT_SECRET:e2e-secret",
-	'--var "OIDC_DISPLAY_NAME:Fake IdP"',
-	"--var OIDC_ADMIN_EMAILS:owner@example.com",
-].join(" ");
 
 export default defineConfig({
 	testDir: "./tests/e2e",
@@ -35,7 +28,7 @@ export default defineConfig({
 			timeout: 120_000,
 		},
 		{
-			command: `rm -rf ../../.wrangler/e2e-sso && pnpm --dir ../.. exec wrangler d1 migrations apply DB --local --config apps/gateway/wrangler.jsonc --persist-to .wrangler/e2e-sso && pnpm --dir ../.. exec wrangler dev --config apps/gateway/wrangler.jsonc --port ${SSO_PORT} ${SHARED_VARS} ${SSO_VARS} --persist-to .wrangler/e2e-sso`,
+			command: `rm -rf ../../.wrangler/e2e-sso && pnpm --dir ../.. exec wrangler d1 migrations apply DB --local --config apps/gateway/wrangler.jsonc --persist-to .wrangler/e2e-sso && pnpm --dir ../.. exec wrangler dev --config apps/gateway/wrangler.jsonc --port ${SSO_PORT} ${SHARED_VARS} --persist-to .wrangler/e2e-sso`,
 			url: `http://127.0.0.1:${SSO_PORT}/healthz`,
 			reuseExistingServer: false,
 			timeout: 120_000,
