@@ -17,6 +17,7 @@ import {
 } from "../../core/db/sessions";
 import { listEnabledProviderOptions } from "../../core/db/sso-providers";
 import { getUser } from "../../core/db/users";
+import { isPasswordLoginEnabled } from "../../core/settings";
 import type { Db } from "../../deps";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { randomToken, sha256Hex } from "../auth/secrets";
@@ -193,6 +194,7 @@ export function authRoutes() {
 			setup_required: existing === undefined,
 			turnstile_site_key: config.mode === "on" ? config.siteKey : null,
 			sso_providers,
+			password_login: await isPasswordLoginEnabled(c.var.deps.db),
 		} satisfies AuthState);
 	});
 
@@ -239,6 +241,12 @@ export function authRoutes() {
 		if (!isSameOrigin(c)) return c.json({ error: "bad_origin" }, 403);
 		if (!(await underLimit(c))) {
 			return c.json({ error: "too_many_attempts" }, 429);
+		}
+		if (!(await isPasswordLoginEnabled(c.var.deps.db))) {
+			c.var.logger.warn("admin.login_failed", {
+				reason: "password_login_disabled",
+			});
+			return c.json({ error: "password_login_disabled" }, 403);
 		}
 		const parsed = await readBody(c);
 		if (!parsed.ok) return parsed.response;

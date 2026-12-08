@@ -9,6 +9,7 @@ import { deleteUserSessionsStmt } from "../../core/db/sessions";
 import { getSsoProvider } from "../../core/db/sso-providers";
 import { getUser } from "../../core/db/users";
 import { permissionsOf } from "../../core/rbac";
+import { isPasswordLoginEnabled } from "../../core/settings";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { readJson } from "../http";
 
@@ -36,6 +37,9 @@ export function meRoutes() {
 	routes.post("/password", async (c) => {
 		const actor = c.var.actor;
 		if (!actor) return c.json({ error: "forbidden" }, 403);
+		if (!(await isPasswordLoginEnabled(c.var.deps.db))) {
+			return c.json({ error: "password_login_disabled" }, 403);
+		}
 		const body = await readJson(c, changePasswordRequest);
 		if (!body.ok) return body.response;
 		const { db, now } = c.var.deps;

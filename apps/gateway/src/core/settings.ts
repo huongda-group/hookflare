@@ -186,3 +186,7 @@ export function clearSettingsCache(): void {
 	clearRetryDefaultsCache();
 	for (const c of caches) c.clear();
 }
+
+export async function isPasswordLoginEnabled(db: Db): Promise<boolean> {
+	return (await readSetting(db, PASSWORD_LOGIN_SETTING)).value.enabled;
+}

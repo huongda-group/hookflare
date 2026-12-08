@@ -1,15 +1,25 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashPassword, verifyPassword } from "../../../src/admin/auth/password";
 import { randomToken, sha256Hex } from "../../../src/admin/auth/secrets";
 import { SESSION_COOKIE } from "../../../src/admin/auth/session";
 import { meRoutes } from "../../../src/admin/routes/me";
 import type { AppBindings } from "../../../src/app";
 import { createApp } from "../../../src/app";
-import { auditLogs, users } from "../../../src/core/db/schema";
+import {
+	auditLogs,
+	settings,
+	ssoAllowedEmails,
+	ssoProviders,
+	users,
+} from "../../../src/core/db/schema";
 import { insertSessionStmt } from "../../../src/core/db/sessions";
 import { getUser } from "../../../src/core/db/users";
+import {
+	PASSWORD_LOGIN_SETTING,
+	upsertSetting,
+} from "../../../src/core/settings";
 import type { Deps } from "../../../src/deps";
 import {
 	adminApp,
@@ -66,12 +76,10 @@ describe("GET /me", () => {
 			has_password: true,
 			sso_provider_name: null,
 		});
-		const { ssoProviders } = await import("../../../src/core/db/schema");
 		const { newId } = await import("../../../src/core/ids");
 		const { sealClientSecret } = await import(
 			"../../../src/core/sso-providers"
 		);
-		const { ssoAllowedEmails } = await import("../../../src/core/db/schema");
 		const pid = newId("ssp", deps.now());
 		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
 		await deps.db.insert(ssoProviders).values({
@@ -117,6 +125,71 @@ describe("GET /me", () => {
 
 describe("POST /me/password", () => {
 	beforeEach(seedAdminProject);
+	afterEach(async () => {
+		await testDeps()
+			.db.delete(settings)
+			.where(eq(settings.key, PASSWORD_LOGIN_SETTING.key));
+		const { db } = testDeps();
+		await db.delete(users).where(eq(users.ssoSubject, "sub-2"));
+		await db
+			.delete(ssoAllowedEmails)
+			.where(eq(ssoAllowedEmails.email, "b@x.io"));
+		await db.delete(ssoProviders).where(eq(ssoProviders.name, "Policy"));
+	});
+	it("returns 403 password_login_disabled while password login is off", async () => {
+		const deps = testDeps();
+		const { newId } = await import("../../../src/core/ids");
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
+		const pid = newId("ssp", deps.now());
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: "Policy",
+			issuer: "https://policy.example.com",
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: true,
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+		});
+		await deps.db
+			.insert(ssoAllowedEmails)
+			.values({ providerId: pid, email: "b@x.io", createdAt: deps.now() });
+		const username = uniqueUsername("sso");
+		await deps.db.insert(users).values({
+			username,
+			role: "admin",
+			passwordHash: await hashPassword(PASSWORD),
+			passwordChangedAt: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-2",
+			ssoEmail: "b@x.io",
+			createdAt: deps.now(),
+			updatedAt: deps.now(),
+			disabledAt: null,
+		});
+		await upsertSetting(
+			deps.db,
+			PASSWORD_LOGIN_SETTING.key,
+			{ enabled: false },
+			deps.now(),
+		);
+		const token = randomToken();
+		await insertSessionStmt(deps.db, {
+			idHash: await sha256Hex(token),
+			username,
+			now: deps.now(),
+		});
+		const before = await getUser(deps.db, username);
+		const res = await withCookie(deps, token, "POST", "/me/password");
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "password_login_disabled" });
+		const after = await getUser(deps.db, username);
+		expect(after?.passwordHash).toBe(before?.passwordHash);
+	});
 	it("rejects a wrong current password with 401 and writes nothing", async () => {
 		const deps = testDeps();
 		const api = await adminApp(deps, { role: "admin" });

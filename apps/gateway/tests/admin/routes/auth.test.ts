@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashPassword, verifyPassword } from "../../../src/admin/auth/password";
 import { TURNSTILE_TEST_SECRET } from "../../../src/admin/auth/turnstile";
 import { createApp } from "../../../src/app";
@@ -7,11 +7,16 @@ import {
 	apiTokens,
 	auditLogs,
 	sessions,
+	settings,
 	ssoAllowedEmails,
 	ssoProviders,
 	users,
 } from "../../../src/core/db/schema";
 import { getUser } from "../../../src/core/db/users";
+import {
+	PASSWORD_LOGIN_SETTING,
+	upsertSetting,
+} from "../../../src/core/settings";
 import type { Deps } from "../../../src/deps";
 import { testDeps } from "../../helpers/deps";
 import { denyAllLimiter, testEnv } from "../../helpers/env";
@@ -34,6 +39,21 @@ beforeEach(async () => {
 	await shared.db.delete(ssoAllowedEmails);
 	await shared.db.delete(ssoProviders);
 });
+
+afterEach(async () => {
+	await shared.db
+		.delete(settings)
+		.where(eq(settings.key, PASSWORD_LOGIN_SETTING.key));
+});
+
+function disablePasswordLogin(deps: Deps) {
+	return upsertSetting(
+		deps.db,
+		PASSWORD_LOGIN_SETTING.key,
+		{ enabled: false },
+		deps.now(),
+	);
+}
 
 type RequestOpts = {
 	body?: unknown;
@@ -114,7 +134,15 @@ describe("GET /auth/state", () => {
 			setup_required: true,
 			turnstile_site_key: null,
 			sso_providers: [],
+			password_login: true,
 		});
+	});
+
+	it("reports password_login false when the setting is off", async () => {
+		const deps = testDeps();
+		await disablePasswordLogin(deps);
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toMatchObject({ password_login: false });
 	});
 
 	it("lists only enabled providers sorted by name", async () => {
@@ -153,6 +181,7 @@ describe("GET /auth/state", () => {
 				{ id: ids.Alpha, name: "Alpha" },
 				{ id: ids.Zulu, name: "Zulu" },
 			],
+			password_login: true,
 		});
 	});
 
@@ -189,6 +218,7 @@ describe("GET /auth/state", () => {
 			setup_required: false,
 			turnstile_site_key: null,
 			sso_providers: [],
+			password_login: true,
 		});
 	});
 
@@ -200,6 +230,7 @@ describe("GET /auth/state", () => {
 			setup_required: true,
 			turnstile_site_key: null,
 			sso_providers: [],
+			password_login: true,
 		});
 	});
 
@@ -211,6 +242,7 @@ describe("GET /auth/state", () => {
 			setup_required: false,
 			turnstile_site_key: null,
 			sso_providers: [],
+			password_login: true,
 		});
 		const setup = await request(deps, "POST", "/auth/setup", {
 			body: { username: "another-admin", password: PASSWORD },
@@ -239,6 +271,7 @@ describe("GET /auth/state", () => {
 			setup_required: true,
 			turnstile_site_key: "site",
 			sso_providers: [],
+			password_login: true,
 		});
 	});
 });
@@ -395,6 +428,29 @@ describe("POST /auth/setup", () => {
 });
 
 describe("POST /auth/login", () => {
+	it("returns 403 password_login_disabled before parsing the body", async () => {
+		const deps = testDeps();
+		await seedAdmin(deps);
+		await disablePasswordLogin(deps);
+		const res = await request(deps, "POST", "/auth/login", {
+			rawBody: "not json",
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "password_login_disabled" });
+		expect(res.headers.get("set-cookie")).toBeNull();
+	});
+
+	it("still checks origin first while password login is off", async () => {
+		const deps = testDeps();
+		await disablePasswordLogin(deps);
+		const res = await request(deps, "POST", "/auth/login", {
+			origin: "https://evil.example.com",
+			rawBody: "not json",
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "bad_origin" });
+	});
+
 	it("sets a Secure, HttpOnly, SameSite=Strict session cookie", async () => {
 		const deps = testDeps();
 		await seedAdmin(deps);
