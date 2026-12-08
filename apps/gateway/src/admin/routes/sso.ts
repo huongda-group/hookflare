@@ -8,7 +8,7 @@ import {
 	resolveSsoUser,
 } from "../../core/db/sso";
 import { isEmailAllowed } from "../../core/db/sso-providers";
-import { loadEnabledProvider } from "../../core/sso-providers";
+import { loadEnabledProviderResult } from "../../core/sso-providers";
 import {
 	authorizationUrl,
 	exchangeAndVerify,
@@ -40,19 +40,25 @@ export function ssoRoutes() {
 	const routes = new Hono<AppBindings>();
 
 	routes.get("/:providerId/start", async (c) => {
-		const providerId = c.req.param("providerId");
-		const config = await loadEnabledProvider(
-			c.var.deps.db,
-			c.var.deps.env,
-			providerId,
-		);
-		if (!config) return c.json({ error: "not_found" }, 404);
 		const { success } = await c.env.LOGIN_LIMITER.limit({
 			key: `ip:${c.req.header("cf-connecting-ip") ?? "unknown"}`,
 		});
 		if (!success) {
 			return c.redirect("/login?sso_error=sso_failed", 302);
 		}
+		const loaded = await loadEnabledProviderResult(
+			c.var.deps.db,
+			c.var.deps.env,
+			c.req.param("providerId"),
+		);
+		if (loaded.kind === "missing") return c.json({ error: "not_found" }, 404);
+		if (loaded.kind === "broken") {
+			c.var.logger.warn("admin.sso_login_failed", {
+				reason: "provider_secret_unreadable",
+			});
+			return c.redirect("/login?sso_error=sso_unavailable", 302);
+		}
+		const { config } = loaded;
 		const provider = await loadProvider(
 			c.var.deps.fetch,
 			config,
@@ -107,14 +113,18 @@ export function ssoRoutes() {
 		) {
 			return fail("sso_failed", { reason: "invalid_flow" });
 		}
-		const config = await loadEnabledProvider(
+		const loaded = await loadEnabledProviderResult(
 			db,
 			c.var.deps.env,
 			flow.providerId,
 		);
-		if (!config) {
+		if (loaded.kind === "missing") {
 			return fail("sso_failed", { reason: "provider_gone" });
 		}
+		if (loaded.kind === "broken") {
+			return fail("sso_unavailable", { reason: "provider_secret_unreadable" });
+		}
+		const { config } = loaded;
 		const provider = await loadProvider(c.var.deps.fetch, config, at);
 		if (!provider) {
 			return fail("sso_unavailable", { reason: "provider_unavailable" });

@@ -28,6 +28,10 @@ function unsignedToken(
 	return `${h}.${p}.`;
 }
 
+export type TokenResponder =
+	| Response
+	| ((req: Request) => Response | Promise<Response>);
+
 export async function createFakeIdp(opts: FakeIdpOptions = {}): Promise<{
 	fetch: typeof fetch;
 	issuer: string;
@@ -36,7 +40,7 @@ export async function createFakeIdp(opts: FakeIdpOptions = {}): Promise<{
 		claims: Record<string, unknown>,
 		signOpts?: SignIdTokenOptions,
 	) => Promise<string>;
-	setTokenResponse: (r: Response | ((req: Request) => Response)) => void;
+	setTokenResponse: (r: TokenResponder) => void;
 	rotateKey: () => Promise<void>;
 }> {
 	const issuer = opts.issuer ?? "https://idp.example.com";
@@ -54,7 +58,7 @@ export async function createFakeIdp(opts: FakeIdpOptions = {}): Promise<{
 	let publicJwk = await exportJWK(keypair.publicKey);
 	publicJwk = { ...publicJwk, kid, use: "sig" };
 
-	let tokenResponse: Response | ((req: Request) => Response) = new Response(
+	let tokenResponse: TokenResponder = new Response(
 		JSON.stringify({ token_type: "Bearer", expires_in: 3600 }),
 		{ status: 200, headers: { "content-type": "application/json" } },
 	);
@@ -90,7 +94,7 @@ export async function createFakeIdp(opts: FakeIdpOptions = {}): Promise<{
 		publicJwk = { ...(await exportJWK(keypair.publicKey)), kid, use: "sig" };
 	}
 
-	function setTokenResponse(r: Response | ((req: Request) => Response)): void {
+	function setTokenResponse(r: TokenResponder): void {
 		tokenResponse = r;
 	}
 

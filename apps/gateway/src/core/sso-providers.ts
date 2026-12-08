@@ -61,12 +61,3 @@ export async function loadEnabledProviderResult(
 		},
 	};
 }
-
-export async function loadEnabledProvider(
-	db: Db,
-	env: AppEnv,
-	providerId: string,
-): Promise<OidcClientConfig | null> {
-	const result = await loadEnabledProviderResult(db, env, providerId);
-	return result.kind === "ok" ? result.config : null;
-}

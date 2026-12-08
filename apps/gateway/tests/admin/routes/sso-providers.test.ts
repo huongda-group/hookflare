@@ -231,11 +231,15 @@ describe("sso providers CRUD", () => {
 			name: "Acme2",
 		});
 		expect(patched.status).toBe(200);
-		const { loadEnabledProvider } = await import(
+		const { loadEnabledProviderResult } = await import(
 			"../../../src/core/sso-providers"
 		);
-		const loaded = await loadEnabledProvider(deps.db, deps.env, created.id);
-		expect(loaded?.clientSecret).toBe(CLIENT_SECRET);
+		await expect(
+			loadEnabledProviderResult(deps.db, deps.env, created.id),
+		).resolves.toMatchObject({
+			kind: "ok",
+			config: { clientSecret: CLIENT_SECRET },
+		});
 	});
 
 	it("rejects an issuer change with 400", async () => {
@@ -704,12 +708,15 @@ describe("sso providers edge cases", () => {
 			client_secret: "brand-new-secret-123",
 		});
 		expect(changed.status).toBe(200);
-		const { loadEnabledProvider } = await import(
+		const { loadEnabledProviderResult } = await import(
 			"../../../src/core/sso-providers"
 		);
-		expect(
-			(await loadEnabledProvider(deps.db, deps.env, id))?.clientSecret,
-		).toBe("brand-new-secret-123");
+		await expect(
+			loadEnabledProviderResult(deps.db, deps.env, id),
+		).resolves.toMatchObject({
+			kind: "ok",
+			config: { clientSecret: "brand-new-secret-123" },
+		});
 	});
 
 	it("rejects a duplicate name on patch with 409", async () => {
