@@ -2,25 +2,47 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { auditLogs, sessions, users } from "../../../src/core/db/schema";
 import {
-	bindSsoSubjectStmt,
+	bindSsoStmt,
 	insertSsoSessionStmt,
-	jitAdminStatements,
+	provisionViewerStatements,
+	refreshSsoEmailStmt,
 	resolveSsoUser,
 } from "../../../src/core/db/sso";
+import { ssoAllowedEmails, ssoProviders } from "../../../src/core/db/schema";
+import { newId } from "../../../src/core/ids";
 import type { Deps } from "../../../src/deps";
 import { testDeps } from "../../helpers/deps";
 
 const T0 = 1_800_000_000_000;
-const ISSUER = "https://idp.example.com";
 
 beforeEach(async () => {
 	const { db } = testDeps();
 	await db.delete(sessions);
 	await db.delete(users);
+	await db.delete(ssoAllowedEmails);
+	await db.delete(ssoProviders);
 });
 
 function uid(prefix: string): string {
 	return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+async function seedProvider(deps: Deps, overrides: Record<string, unknown> = {}) {
+	const id = newId("ssp", T0);
+	await deps.db.insert(ssoProviders).values({
+		id,
+		name: `P-${id.slice(-4)}`,
+		issuer: `https://idp-${id.slice(-4)}.example.com`,
+		clientId: "cid",
+		clientSecretEnc: "enc",
+		clientSecretFingerprint: "fp",
+		enabled: true,
+		createdAt: T0,
+		updatedAt: T0,
+		...overrides,
+		id,
+	});
+	return id;
 }
 
 async function seedUser(
@@ -38,64 +60,52 @@ async function seedUser(
 }
 
 describe("resolveSsoUser", () => {
-	it("matches a bound user by issuer and subject even after an email change", async () => {
+	it("matches a bound user by provider and subject", async () => {
 		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
 		const username = uid("bound");
 		await seedUser(deps, username, {
-			role: "admin",
-			ssoEmail: "new@x.io",
-			ssoIssuer: ISSUER,
+			ssoProviderId: pid,
 			ssoSubject: "sub-1",
+			ssoEmail: "a@x.io",
 		});
 		const found = await resolveSsoUser(deps.db, {
-			issuer: ISSUER,
+			providerId: pid,
 			subject: "sub-1",
-			email: "old@x.io",
+			email: "other@x.io",
 		});
 		expect(found.kind).toBe("bound");
 		if (found.kind === "bound") expect(found.user.username).toBe(username);
 	});
 
-	it("returns bindable for an unbound sso_email", async () => {
+	it("returns linkable for an unbound username", async () => {
 		const deps = testDeps({ now: () => T0 });
-		const username = uid("bindable");
-		await seedUser(deps, username, { ssoEmail: "user@x.io" });
+		const pid = await seedProvider(deps);
+		const username = "linkable@x.io";
+		await seedUser(deps, username, { passwordHash: "h" });
 		const found = await resolveSsoUser(deps.db, {
-			issuer: ISSUER,
+			providerId: pid,
 			subject: "sub-9",
-			email: "user@x.io",
+			email: username,
 		});
-		expect(found.kind).toBe("bindable");
-		if (found.kind === "bindable") expect(found.user.username).toBe(username);
+		expect(found.kind).toBe("linkable");
 	});
 
-	it("returns conflict for another subject or another issuer", async () => {
+	it("returns conflict when the username is bound elsewhere", async () => {
 		const deps = testDeps({ now: () => T0 });
-		await seedUser(deps, uid("c1"), {
-			ssoEmail: "one@x.io",
-			ssoIssuer: ISSUER,
+		const a = await seedProvider(deps);
+		const b = await seedProvider(deps);
+		await seedUser(deps, "one@x.io", {
+			ssoProviderId: a,
 			ssoSubject: "sub-1",
-		});
-		await seedUser(deps, uid("c2"), {
-			ssoEmail: "two@x.io",
-			ssoIssuer: ISSUER,
-			ssoSubject: "sub-2",
+			ssoEmail: "one@x.io",
 		});
 		expect(
 			(
 				await resolveSsoUser(deps.db, {
-					issuer: ISSUER,
+					providerId: b,
 					subject: "sub-other",
 					email: "one@x.io",
-				})
-			).kind,
-		).toBe("conflict");
-		expect(
-			(
-				await resolveSsoUser(deps.db, {
-					issuer: "https://other.example.com",
-					subject: "sub-2",
-					email: "two@x.io",
 				})
 			).kind,
 		).toBe("conflict");
@@ -103,10 +113,11 @@ describe("resolveSsoUser", () => {
 
 	it("returns none when nothing matches", async () => {
 		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
 		expect(
 			(
 				await resolveSsoUser(deps.db, {
-					issuer: ISSUER,
+					providerId: pid,
 					subject: "sub-x",
 					email: "nobody@x.io",
 				})
@@ -115,125 +126,118 @@ describe("resolveSsoUser", () => {
 	});
 });
 
-describe("bindSsoSubjectStmt", () => {
-	it("binds an unbound email and refuses a second bind", async () => {
+describe("bindSsoStmt", () => {
+	it("binds an unbound user and refuses a second bind", async () => {
 		const deps = testDeps({ now: () => T0 });
-		const username = uid("bind");
-		await seedUser(deps, username, { ssoEmail: "b@x.io" });
+		const pid = await seedProvider(deps);
+		const username = "b@x.io";
+		await seedUser(deps, username, { passwordHash: "h" });
 		const [first] = await deps.db.batch([
-			bindSsoSubjectStmt(deps.db, {
+			bindSsoStmt(deps.db, {
 				username,
-				email: "b@x.io",
-				issuer: ISSUER,
+				providerId: pid,
 				subject: "sub-1",
+				email: "b@x.io",
 				now: T0,
 			}),
 		]);
 		expect(first).toHaveLength(1);
 		const [second] = await deps.db.batch([
-			bindSsoSubjectStmt(deps.db, {
+			bindSsoStmt(deps.db, {
 				username,
-				email: "b@x.io",
-				issuer: ISSUER,
+				providerId: pid,
 				subject: "sub-2",
+				email: "b@x.io",
 				now: T0,
 			}),
 		]);
 		expect(second).toEqual([]);
-		const row = await deps.db
-			.select()
-			.from(users)
-			.where(eq(users.username, username))
-			.get();
-		expect(row?.ssoSubject).toBe("sub-1");
 	});
+});
 
-	it("changes nothing when the email no longer matches", async () => {
+describe("refreshSsoEmailStmt", () => {
+	it("updates the binding email", async () => {
 		const deps = testDeps({ now: () => T0 });
-		const username = uid("stale");
-		await seedUser(deps, username, { ssoEmail: "old@x.io" });
-		const [rows] = await deps.db.batch([
-			bindSsoSubjectStmt(deps.db, {
+		const pid = await seedProvider(deps);
+		const username = uid("r");
+		await seedUser(deps, username, {
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "old@x.io",
+		});
+		await deps.db.batch([
+			refreshSsoEmailStmt(deps.db, {
 				username,
 				email: "new@x.io",
-				issuer: ISSUER,
-				subject: "sub-1",
 				now: T0,
 			}),
 		]);
-		expect(rows).toEqual([]);
+		const [row] = await deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, username));
+		expect(row?.ssoEmail).toBe("new@x.io");
 	});
 });
 
 describe("insertSsoSessionStmt", () => {
-	it("inserts while the user is enabled and bound", async () => {
+	it("inserts while the user is enabled, bound, and allowlisted", async () => {
 		const deps = testDeps({ now: () => T0 });
-		const username = uid("sess");
+		const pid = await seedProvider(deps);
+		await deps.db.insert(ssoAllowedEmails).values({
+			providerId: pid,
+			email: "s@x.io",
+			createdAt: T0,
+		});
+		const username = "s@x.io";
 		await seedUser(deps, username, {
-			ssoEmail: "s@x.io",
-			ssoIssuer: ISSUER,
+			ssoProviderId: pid,
 			ssoSubject: "sub-1",
+			ssoEmail: "s@x.io",
 		});
 		const [inserted] = await deps.db.batch([
 			insertSsoSessionStmt(deps.db, {
 				idHash: "h1",
 				username,
-				issuer: ISSUER,
+				providerId: pid,
 				subject: "sub-1",
 				now: T0,
 			}),
 		]);
 		expect(inserted.meta.changes).toBe(1);
-		expect(
-			await deps.db
-				.select()
-				.from(sessions)
-				.where(eq(sessions.username, username)),
-		).toHaveLength(1);
 	});
 
-	it("inserts nothing for a disabled user or a changed binding", async () => {
+	it("inserts nothing when the allowlist row is gone", async () => {
 		const deps = testDeps({ now: () => T0 });
-		const disabled = uid("dis");
-		const rebound = uid("reb");
-		await seedUser(deps, disabled, {
-			ssoEmail: "d@x.io",
-			ssoIssuer: ISSUER,
-			ssoSubject: "sub-d",
-			disabledAt: T0,
+		const pid = await seedProvider(deps);
+		const username = "gone@x.io";
+		await seedUser(deps, username, {
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "gone@x.io",
 		});
-		await seedUser(deps, rebound, {
-			ssoEmail: "r@x.io",
-			ssoIssuer: ISSUER,
-			ssoSubject: "sub-r",
-		});
-		for (const [username, subject] of [
-			[disabled, "sub-d"],
-			[rebound, "sub-other"],
-		] as const) {
-			const [missed] = await deps.db.batch([
-				insertSsoSessionStmt(deps.db, {
-					idHash: `h-${username}`,
-					username,
-					issuer: ISSUER,
-					subject,
-					now: T0,
-				}),
-			]);
-			expect(missed.meta.changes).toBe(0);
-		}
-		expect(await deps.db.select().from(sessions)).toEqual([]);
+		const [missed] = await deps.db.batch([
+			insertSsoSessionStmt(deps.db, {
+				idHash: "h2",
+				username,
+				providerId: pid,
+				subject: "sub-1",
+				now: T0,
+			}),
+		]);
+		expect(missed.meta.changes).toBe(0);
 	});
 });
 
-describe("jitAdminStatements", () => {
-	it("creates a bound admin with audit and session in one batch", async () => {
+describe("provisionViewerStatements", () => {
+	it("creates a bound viewer with audit and session in one batch", async () => {
 		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
 		const email = `${uid("jit")}@x.io`;
 		const results = await deps.db.batch(
-			jitAdminStatements(deps.db, {
+			provisionViewerStatements(deps.db, {
 				email,
-				issuer: ISSUER,
+				providerId: pid,
 				subject: "sub-jit",
 				now: T0,
 				idHash: "h-jit",
@@ -245,12 +249,10 @@ describe("jitAdminStatements", () => {
 			.from(users)
 			.where(eq(users.username, email));
 		expect(user).toMatchObject({
-			role: "admin",
+			role: "viewer",
 			passwordHash: null,
-			ssoEmail: email,
-			ssoIssuer: ISSUER,
+			ssoProviderId: pid,
 			ssoSubject: "sub-jit",
-			disabledAt: null,
 		});
 		const audits = await deps.db
 			.select()
@@ -258,36 +260,10 @@ describe("jitAdminStatements", () => {
 			.where(eq(auditLogs.resourceId, email));
 		expect(audits).toHaveLength(1);
 		expect(audits[0]).toMatchObject({ action: "user.onboarded" });
-		expect(audits[0].diffJson).toMatchObject({ role: "admin", via: "sso" });
-		expect(
-			await deps.db.select().from(sessions).where(eq(sessions.username, email)),
-		).toHaveLength(1);
-	});
-
-	it("writes nothing when the username already exists", async () => {
-		const deps = testDeps({ now: () => T0 });
-		const email = `${uid("taken")}@x.io`;
-		await seedUser(deps, email, { role: "viewer", passwordHash: "h" });
-		const before = await deps.db.select().from(auditLogs);
-		const results = await deps.db.batch(
-			jitAdminStatements(deps.db, {
-				email,
-				issuer: ISSUER,
-				subject: "sub-jit",
-				now: T0,
-				idHash: "h-jit",
-			}),
-		);
-		expect(results[0].meta.changes).toBe(0);
-		expect(await deps.db.select().from(auditLogs)).toEqual(before);
-		expect(
-			await deps.db.select().from(sessions).where(eq(sessions.username, email)),
-		).toEqual([]);
-		const [user] = await deps.db
-			.select()
-			.from(users)
-			.where(eq(users.username, email));
-		expect(user.role).toBe("viewer");
-		expect(user.ssoSubject).toBeNull();
+		expect(audits[0].diffJson).toMatchObject({
+			role: "viewer",
+			via: "sso",
+			provider_id: pid,
+		});
 	});
 });

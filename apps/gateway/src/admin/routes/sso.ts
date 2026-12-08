@@ -1,20 +1,20 @@
-import { USERNAME_PATTERN } from "@hookflare/shared";
 import { Hono } from "hono";
 import type { AppBindings } from "../../app";
-import { isUniqueViolation } from "../../core/db/errors";
 import {
-	bindSsoSubjectStmt,
+	bindSsoStmt,
 	insertSsoSessionStmt,
-	jitAdminStatements,
+	provisionViewerStatements,
+	refreshSsoEmailStmt,
 	resolveSsoUser,
 } from "../../core/db/sso";
+import { isEmailAllowed } from "../../core/db/sso-providers";
+import { loadEnabledProvider } from "../../core/sso-providers";
 import {
 	authorizationUrl,
 	exchangeAndVerify,
 	loadProvider,
 	pkcePair,
 } from "../auth/oidc";
-import { oidcConfig } from "../auth/oidc-config";
 import { randomToken, sha256Hex, timingSafeEqual } from "../auth/secrets";
 import { setSessionCookie } from "../auth/session";
 import {
@@ -28,7 +28,7 @@ import { safeNext } from "../safe-next";
 type SsoErrorCode =
 	| "sso_failed"
 	| "sso_unavailable"
-	| "sso_not_provisioned"
+	| "sso_not_allowed"
 	| "sso_disabled_user"
 	| "sso_identity_conflict";
 
@@ -39,12 +39,14 @@ function callbackUri(url: string): string {
 export function ssoRoutes() {
 	const routes = new Hono<AppBindings>();
 
-	routes.get("/start", async (c) => {
-		const config = oidcConfig(c.env);
-		if (config.mode === "off") return c.json({ error: "not_found" }, 404);
-		if (config.mode === "misconfigured") {
-			return c.json({ error: "internal_error" }, 500);
-		}
+	routes.get("/:providerId/start", async (c) => {
+		const providerId = c.req.param("providerId");
+		const config = await loadEnabledProvider(
+			c.var.deps.db,
+			c.var.deps.env,
+			providerId,
+		);
+		if (!config) return c.json({ error: "not_found" }, 404);
 		const { success } = await c.env.LOGIN_LIMITER.limit({
 			key: `ip:${c.req.header("cf-connecting-ip") ?? "unknown"}`,
 		});
@@ -71,6 +73,7 @@ export function ssoRoutes() {
 			nonce,
 			verifier,
 			next: safeNext(c.req.query("next")),
+			providerId: config.providerId,
 			exp: now + SSO_FLOW_TTL_MS,
 		});
 		return c.redirect(
@@ -85,11 +88,6 @@ export function ssoRoutes() {
 	});
 
 	routes.get("/callback", async (c) => {
-		const config = oidcConfig(c.env);
-		if (config.mode === "off") return c.json({ error: "not_found" }, 404);
-		if (config.mode === "misconfigured") {
-			return c.json({ error: "internal_error" }, 500);
-		}
 		const fail = (code: SsoErrorCode, fields: Record<string, unknown>) => {
 			c.var.logger.warn("admin.sso_login_failed", fields);
 			clearSsoFlowCookie(c);
@@ -108,6 +106,10 @@ export function ssoRoutes() {
 			!timingSafeEqual(queryState, flow.state)
 		) {
 			return fail("sso_failed", { reason: "invalid_flow" });
+		}
+		const config = await loadEnabledProvider(db, c.var.deps.env, flow.providerId);
+		if (!config) {
+			return fail("sso_failed", { reason: "provider_gone" });
 		}
 		const provider = await loadProvider(c.var.deps.fetch, config, at);
 		if (!provider) {
@@ -130,13 +132,19 @@ export function ssoRoutes() {
 				? fail("sso_unavailable", { reason: "provider_unavailable" })
 				: fail("sso_failed", { reason: "invalid_token" });
 		}
+		if (!(await isEmailAllowed(db, config.providerId, verified.email))) {
+			return fail("sso_not_allowed", {
+				email: verified.email,
+				reason: "not_allowed",
+			});
+		}
 		const succeed = async (username: string) => {
 			const token = randomToken();
 			const [inserted] = await db.batch([
 				insertSsoSessionStmt(db, {
 					idHash: await sha256Hex(token),
 					username,
-					issuer: config.issuer,
+					providerId: config.providerId,
 					subject: verified.subject,
 					now: at,
 				}),
@@ -149,8 +157,40 @@ export function ssoRoutes() {
 			c.var.logger.info("admin.sso_login_ok", { username });
 			return c.redirect(safeNext(flow.next), 302);
 		};
+		const succeedBound = async (
+			username: string,
+			currentEmail: string | null,
+		) => {
+			const token = randomToken();
+			const idHash = await sha256Hex(token);
+			if (currentEmail !== verified.email) {
+				const [, inserted] = await db.batch([
+					refreshSsoEmailStmt(db, {
+						username,
+						email: verified.email,
+						now: at,
+					}),
+					insertSsoSessionStmt(db, {
+						idHash,
+						username,
+						providerId: config.providerId,
+						subject: verified.subject,
+						now: at,
+					}),
+				]);
+				if (inserted.meta.changes === 0) {
+					return fail("sso_failed", { username, reason: "binding_changed" });
+				}
+			} else {
+				return succeed(username);
+			}
+			clearSsoFlowCookie(c);
+			setSessionCookie(c, token);
+			c.var.logger.info("admin.sso_login_ok", { username });
+			return c.redirect(safeNext(flow.next), 302);
+		};
 		const resolution = await resolveSsoUser(db, {
-			issuer: config.issuer,
+			providerId: config.providerId,
 			subject: verified.subject,
 			email: verified.email,
 		});
@@ -161,7 +201,7 @@ export function ssoRoutes() {
 			});
 		}
 		if (
-			(resolution.kind === "bound" || resolution.kind === "bindable") &&
+			(resolution.kind === "bound" || resolution.kind === "linkable") &&
 			resolution.user.disabledAt !== null
 		) {
 			return fail("sso_disabled_user", {
@@ -170,72 +210,63 @@ export function ssoRoutes() {
 			});
 		}
 		if (resolution.kind === "bound") {
-			return succeed(resolution.user.username);
+			return succeedBound(resolution.user.username, resolution.user.ssoEmail);
 		}
-		if (resolution.kind === "bindable") {
-			await db.batch([
-				bindSsoSubjectStmt(db, {
+		if (resolution.kind === "linkable") {
+			const [bound] = await db.batch([
+				bindSsoStmt(db, {
 					username: resolution.user.username,
-					email: verified.email,
-					issuer: config.issuer,
+					providerId: config.providerId,
 					subject: verified.subject,
+					email: verified.email,
 					now: at,
 				}),
 			]);
-			const after = await resolveSsoUser(db, {
-				issuer: config.issuer,
-				subject: verified.subject,
-				email: verified.email,
-			});
-			if (after.kind === "bound") return succeed(after.user.username);
-			if (after.kind === "conflict") {
+			if (bound.length === 0) {
+				const retry = await resolveSsoUser(db, {
+					providerId: config.providerId,
+					subject: verified.subject,
+					email: verified.email,
+				});
+				if (retry.kind === "bound") return succeed(retry.user.username);
 				return fail("sso_identity_conflict", {
 					email: verified.email,
 					reason: "identity_conflict",
 				});
 			}
-			return fail("sso_not_provisioned", {
-				email: verified.email,
-				reason: "binding_changed",
-			});
-		}
-		if (!config.adminEmails.has(verified.email)) {
-			return fail("sso_not_provisioned", {
-				email: verified.email,
-				reason: "not_provisioned",
-			});
-		}
-		if (!USERNAME_PATTERN.test(verified.email)) {
-			return fail("sso_not_provisioned", {
-				email: verified.email,
-				reason: "admin_email_invalid_username",
-			});
+			return succeed(resolution.user.username);
 		}
 		const token = randomToken();
 		const idHash = await sha256Hex(token);
-		let changed: number | null = null;
-		try {
-			const [inserted] = await db.batch(
-				jitAdminStatements(db, {
-					email: verified.email,
-					issuer: config.issuer,
-					subject: verified.subject,
-					now: at,
-					idHash,
-				}),
-			);
-			changed = inserted.meta.changes;
-		} catch (err) {
-			if (!isUniqueViolation(err)) throw err;
-		}
-		if (changed === 0 || changed === null) {
+		const [inserted] = await db.batch(
+			provisionViewerStatements(db, {
+				email: verified.email,
+				providerId: config.providerId,
+				subject: verified.subject,
+				now: at,
+				idHash,
+			}),
+		);
+		if (inserted.meta.changes === 0) {
 			const retry = await resolveSsoUser(db, {
-				issuer: config.issuer,
+				providerId: config.providerId,
 				subject: verified.subject,
 				email: verified.email,
 			});
 			if (retry.kind === "bound") return succeed(retry.user.username);
-			return fail("sso_not_provisioned", {
+			if (retry.kind === "linkable") {
+				const [bound] = await db.batch([
+					bindSsoStmt(db, {
+						username: retry.user.username,
+						providerId: config.providerId,
+						subject: verified.subject,
+						email: verified.email,
+						now: at,
+					}),
+				]);
+				if (bound.length > 0) return succeed(retry.user.username);
+			}
+			return fail("sso_identity_conflict", {
 				email: verified.email,
 				reason: "username_taken",
 			});

@@ -1,55 +1,71 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
 import { auditInsertIfChanged } from "../audit";
+import { canSignInSql } from "./credential";
 import { sessions, type UserRow, users } from "./schema";
 import { SESSION_ABSOLUTE_MS, SESSION_IDLE_MS } from "./sessions";
 
 export type SsoResolution =
-	| { kind: "bound" | "bindable"; user: UserRow }
+	| { kind: "bound"; user: UserRow }
+	| { kind: "linkable"; user: UserRow }
 	| { kind: "conflict" }
 	| { kind: "none" };
 
 export async function resolveSsoUser(
 	db: Db,
-	a: { issuer: string; subject: string; email: string },
+	a: { providerId: string; subject: string; email: string },
 ): Promise<SsoResolution> {
 	const bound = await db
 		.select()
 		.from(users)
-		.where(and(eq(users.ssoIssuer, a.issuer), eq(users.ssoSubject, a.subject)))
+		.where(
+			and(
+				eq(users.ssoProviderId, a.providerId),
+				eq(users.ssoSubject, a.subject),
+			),
+		)
 		.get();
 	if (bound) return { kind: "bound", user: bound };
-	const byEmail = await db
+	const byUsername = await db
 		.select()
 		.from(users)
-		.where(eq(users.ssoEmail, a.email))
+		.where(eq(users.username, a.email))
 		.get();
-	if (!byEmail) return { kind: "none" };
-	if (byEmail.ssoSubject === null) return { kind: "bindable", user: byEmail };
+	if (!byUsername) return { kind: "none" };
+	if (byUsername.ssoSubject === null) return { kind: "linkable", user: byUsername };
 	return { kind: "conflict" };
 }
 
-export function bindSsoSubjectStmt(
+export function bindSsoStmt(
 	db: Db,
 	a: {
 		username: string;
-		email: string;
-		issuer: string;
+		providerId: string;
 		subject: string;
+		email: string;
 		now: number;
 	},
 ) {
 	return db
 		.update(users)
-		.set({ ssoIssuer: a.issuer, ssoSubject: a.subject, updatedAt: a.now })
-		.where(
-			and(
-				eq(users.username, a.username),
-				eq(users.ssoEmail, a.email),
-				isNull(users.ssoSubject),
-			),
-		)
+		.set({
+			ssoProviderId: a.providerId,
+			ssoSubject: a.subject,
+			ssoEmail: a.email,
+			updatedAt: a.now,
+		})
+		.where(and(eq(users.username, a.username), isNull(users.ssoSubject)))
 		.returning();
+}
+
+export function refreshSsoEmailStmt(
+	db: Db,
+	a: { username: string; email: string; now: number },
+) {
+	return db
+		.update(users)
+		.set({ ssoEmail: a.email, updatedAt: a.now })
+		.where(eq(users.username, a.username));
 }
 
 export function insertSsoSessionStmt(
@@ -57,7 +73,7 @@ export function insertSsoSessionStmt(
 	a: {
 		idHash: string;
 		username: string;
-		issuer: string;
+		providerId: string;
 		subject: string;
 		now: number;
 	},
@@ -77,16 +93,16 @@ export function insertSsoSessionStmt(
 			})
 			.from(sql`(SELECT 1)`)
 			.where(
-				sql`EXISTS (SELECT 1 FROM users WHERE username = ${a.username} AND disabled_at IS NULL AND sso_issuer = ${a.issuer} AND sso_subject = ${a.subject})`,
+				sql`EXISTS (SELECT 1 FROM users WHERE username = ${a.username} AND disabled_at IS NULL AND sso_provider_id = ${a.providerId} AND sso_subject = ${a.subject} AND ${canSignInSql})`,
 			),
 	);
 }
 
-export function jitAdminStatements(
+export function provisionViewerStatements(
 	db: Db,
 	a: {
 		email: string;
-		issuer: string;
+		providerId: string;
 		subject: string;
 		now: number;
 		idHash: string;
@@ -101,11 +117,11 @@ export function jitAdminStatements(
 			.insert(users)
 			.values({
 				username: a.email,
-				role: "admin",
+				role: "viewer",
 				passwordHash: null,
 				passwordChangedAt: null,
+				ssoProviderId: a.providerId,
 				ssoEmail: a.email,
-				ssoIssuer: a.issuer,
 				ssoSubject: a.subject,
 				createdAt: a.now,
 				updatedAt: a.now,
@@ -117,7 +133,7 @@ export function jitAdminStatements(
 			action: "user.onboarded",
 			resourceType: "user",
 			resourceId: a.email,
-			diff: { role: "admin", via: "sso" },
+			diff: { role: "viewer", via: "sso", provider_id: a.providerId },
 			at: a.now,
 		}),
 		db.insert(sessions).select(
