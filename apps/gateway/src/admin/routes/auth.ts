@@ -299,11 +299,16 @@ export function authRoutes() {
 				)[1]
 			: await insert;
 		if (inserted.meta.changes === 0) {
+			const passwordLoginEnabled = await isPasswordLoginEnabled(db);
 			c.var.logger.warn("admin.login_failed", {
 				username,
-				reason: "password_changed",
+				reason: passwordLoginEnabled
+					? "password_changed"
+					: "password_login_disabled",
 			});
-			return c.json({ error: "invalid_credentials" }, 401);
+			return passwordLoginEnabled
+				? c.json({ error: "invalid_credentials" }, 401)
+				: c.json({ error: "password_login_disabled" }, 403);
 		}
 		setSessionCookie(c, token);
 		c.var.logger.info("admin.login_ok", { username });

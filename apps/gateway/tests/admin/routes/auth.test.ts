@@ -485,6 +485,22 @@ describe("POST /auth/login", () => {
 		expect(await deps.db.select().from(sessions)).toEqual([]);
 	});
 
+	it("refuses a login whose session insert races with turning password login off", async () => {
+		const deps = testDeps();
+		await seedAdmin(deps);
+		deriveSpy.mockImplementationOnce(async (...args) => {
+			await disablePasswordLogin(deps);
+			return realDeriveBits(...args);
+		});
+		const res = await request(deps, "POST", "/auth/login", {
+			body: { username: "admin", password: PASSWORD },
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "password_login_disabled" });
+		expect(res.headers.get("set-cookie")).toBeNull();
+		expect(await deps.db.select().from(sessions)).toEqual([]);
+	});
+
 	it("omits Secure on http://localhost", async () => {
 		const deps = testDeps();
 		await seedAdmin(deps);

@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
-import { canSignInSql } from "./credential";
+import { canSignInSql, passwordLoginEnabledSql } from "./credential";
 import { type Role, sessions, users } from "./schema";
 
 export const SESSION_IDLE_MS = 12 * 3600_000;
@@ -50,6 +50,7 @@ export function insertSessionIfPasswordUnchangedStmt(
 					eq(users.username, s.username),
 					eq(users.passwordHash, s.passwordHash),
 					isNull(users.disabledAt),
+					passwordLoginEnabledSql,
 				),
 			),
 	);

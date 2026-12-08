@@ -8,6 +8,7 @@ import type { AppBindings } from "../../../src/app";
 import { createApp } from "../../../src/app";
 import {
 	apiTokens,
+	auditLogs,
 	ssoAllowedEmails,
 	ssoProviders,
 	users,
@@ -401,6 +402,37 @@ describe("/users/:username/tokens", () => {
 				.from(apiTokens)
 				.where(eq(apiTokens.username, username)),
 		).toEqual([]);
+	});
+
+	it("refuses a token when the user loses sign-in right before the insert", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const { username, providerId } = await seedSsoBoundUser(deps);
+		const createdAudits = async () =>
+			(
+				await deps.db
+					.select()
+					.from(auditLogs)
+					.where(eq(auditLogs.action, "api_token.created"))
+			).length;
+		const auditsBefore = await createdAudits();
+		beforeNextBatch(deps, () =>
+			deps.db
+				.delete(ssoAllowedEmails)
+				.where(eq(ssoAllowedEmails.providerId, providerId)),
+		);
+		const res = await api.request("POST", `/users/${username}/tokens`, {
+			name: "ci",
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "user_has_no_password" });
+		expect(
+			await deps.db
+				.select()
+				.from(apiTokens)
+				.where(eq(apiTokens.username, username)),
+		).toEqual([]);
+		expect(await createdAudits()).toBe(auditsBefore);
 	});
 
 	it("rejects an invalid create body with 400 and stores nothing", async () => {

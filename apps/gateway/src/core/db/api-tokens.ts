@@ -21,6 +21,24 @@ export function insertApiTokenStmt(db: Db, row: ApiTokenRow) {
 	return db.insert(apiTokens).values(row);
 }
 
+export function insertApiTokenIfUserCanSignInStmt(db: Db, row: ApiTokenRow) {
+	return db.insert(apiTokens).select(
+		db
+			.select({
+				id: sql<string>`${row.id}`.as("id"),
+				tokenHash: sql<string>`${row.tokenHash}`.as("token_hash"),
+				username: users.username,
+				name: sql<string>`${row.name}`.as("name"),
+				createdAt: sql<number>`${row.createdAt}`.as("created_at"),
+				expiresAt: sql<number | null>`${row.expiresAt}`.as("expires_at"),
+				lastUsedAt: sql<number | null>`${row.lastUsedAt}`.as("last_used_at"),
+				revokedAt: sql<number | null>`${row.revokedAt}`.as("revoked_at"),
+			})
+			.from(users)
+			.where(and(eq(users.username, row.username), canSignInSql)),
+	);
+}
+
 export async function findTokenActor(
 	db: Db,
 	tokenHash: string,

@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import type { AppBindings } from "../../app";
 import { auditInsertIfChanged } from "../../core/audit";
 import {
-	insertApiTokenStmt,
+	insertApiTokenIfUserCanSignInStmt,
 	listApiTokens,
 	revokeApiTokenStmt,
 } from "../../core/db/api-tokens";
@@ -17,7 +17,7 @@ import { getUser } from "../../core/db/users";
 import { newId } from "../../core/ids";
 import { requirePermission } from "../auth/permission";
 import { randomToken, sha256Hex } from "../auth/secrets";
-import { auditStmt, readJson } from "../http";
+import { readJson } from "../http";
 
 const DAY_MS = 86_400_000;
 
@@ -72,16 +72,21 @@ export function apiTokenRoutes() {
 			lastUsedAt: null,
 			revokedAt: null,
 		};
-		await db.batch([
-			insertApiTokenStmt(db, row),
-			auditStmt(c, {
+		const [inserted] = await db.batch([
+			insertApiTokenIfUserCanSignInStmt(db, row),
+			auditInsertIfChanged(db, {
+				actor: c.var.actor?.username ?? /* istanbul ignore next */ "",
 				action: "api_token.created",
 				resourceType: "api_token",
 				resourceId: row.id,
 				reason,
 				diff: { username, name },
+				at,
 			}),
 		]);
+		if (inserted.meta.changes === 0) {
+			return c.json({ error: "user_has_no_password" }, 409);
+		}
 		return c.json({ ...toApiToken(row), token } satisfies CreatedApiToken, 201);
 	});
 

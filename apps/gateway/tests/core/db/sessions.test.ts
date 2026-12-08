@@ -1,16 +1,21 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { sessions, users } from "../../../src/core/db/schema";
+import { sessions, settings, users } from "../../../src/core/db/schema";
 import {
 	deleteSessionStmt,
 	deleteUserSessionsStmt,
 	findSessionActor,
+	insertSessionIfPasswordUnchangedStmt,
 	insertSessionStmt,
 	purgeExpiredSessions,
 	SESSION_ABSOLUTE_MS,
 	SESSION_IDLE_MS,
 	touchSessionStmt,
 } from "../../../src/core/db/sessions";
+import {
+	PASSWORD_LOGIN_SETTING,
+	upsertSetting,
+} from "../../../src/core/settings";
 import type { Deps } from "../../../src/deps";
 import { testDeps } from "../../helpers/deps";
 
@@ -294,5 +299,56 @@ describe("cascade", () => {
 			.from(sessions)
 			.where(eq(sessions.username, username));
 		expect(rows).toHaveLength(0);
+	});
+});
+
+describe("insertSessionIfPasswordUnchangedStmt", () => {
+	it("inserts a session while the password is unchanged", async () => {
+		const deps = clock();
+		const username = uid();
+		const idHash = uid("h");
+		await seedUser(deps, username);
+		await insertSessionIfPasswordUnchangedStmt(deps.db, {
+			idHash,
+			username,
+			passwordHash: PASSWORD_HASH,
+			now: T0,
+		});
+		const rows = await deps.db
+			.select()
+			.from(sessions)
+			.where(eq(sessions.idHash, idHash));
+		expect(rows).toHaveLength(1);
+	});
+
+	it("inserts nothing while password login is off", async () => {
+		const deps = clock();
+		const username = uid();
+		const idHash = uid("h");
+		await seedUser(deps, username);
+		await upsertSetting(
+			deps.db,
+			PASSWORD_LOGIN_SETTING.key,
+			{ enabled: false },
+			T0,
+		);
+		try {
+			const result = await insertSessionIfPasswordUnchangedStmt(deps.db, {
+				idHash,
+				username,
+				passwordHash: PASSWORD_HASH,
+				now: T0,
+			});
+			expect(result.meta.changes).toBe(0);
+			const rows = await deps.db
+				.select()
+				.from(sessions)
+				.where(eq(sessions.idHash, idHash));
+			expect(rows).toEqual([]);
+		} finally {
+			await deps.db
+				.delete(settings)
+				.where(eq(settings.key, PASSWORD_LOGIN_SETTING.key));
+		}
 	});
 });
