@@ -2,15 +2,20 @@ import { type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
 import { apiTokens, sessions, settings, users } from "./schema";
 
-export const canSignInSql = sql`(
-  password_hash IS NOT NULL OR (
-    sso_subject IS NOT NULL AND EXISTS (
-      SELECT 1 FROM sso_providers p
-      JOIN sso_allowed_emails a ON a.provider_id = p.id
-      WHERE p.id = users.sso_provider_id AND p.enabled = 1 AND a.email = users.sso_email
-    )
+export const passwordLoginEnabledSql = sql`NOT EXISTS (
+  SELECT 1 FROM settings
+  WHERE key = 'password_login' AND json_valid(value_json) AND json_extract(value_json, '$.enabled') = 0
+)`;
+
+export const ssoSignInSql = sql`(
+  sso_subject IS NOT NULL AND EXISTS (
+    SELECT 1 FROM sso_providers p
+    JOIN sso_allowed_emails a ON a.provider_id = p.id
+    WHERE p.id = users.sso_provider_id AND p.enabled = 1 AND a.email = users.sso_email
   )
 )`;
+
+export const canSignInSql = sql`((password_hash IS NOT NULL AND ${passwordLoginEnabledSql}) OR ${ssoSignInSql})`;
 
 export async function canUserSignIn(
 	db: Db,

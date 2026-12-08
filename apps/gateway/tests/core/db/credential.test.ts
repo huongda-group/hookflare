@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	canSignInSql,
 	canUserSignIn,
@@ -11,6 +11,7 @@ import { isLastAdminGuardViolation } from "../../../src/core/db/errors";
 import {
 	apiTokens,
 	sessions,
+	settings,
 	ssoAllowedEmails,
 	ssoProviders,
 	users,
@@ -20,6 +21,10 @@ import {
 	insertSessionStmt,
 } from "../../../src/core/db/sessions";
 import { newId } from "../../../src/core/ids";
+import {
+	PASSWORD_LOGIN_SETTING,
+	upsertSetting,
+} from "../../../src/core/settings";
 import { testDeps } from "../../helpers/deps";
 
 const T0 = 1_800_000_000_000;
@@ -330,5 +335,88 @@ describe("revokeUsersAccessStmts", () => {
 		expect(afterLive?.revokedAt).toBe(T1);
 		expect(afterRevoked?.revokedAt).toBe(oldRevokedAt);
 		expect(afterB?.revokedAt).toBeNull();
+	});
+});
+
+describe("password_login setting", () => {
+	afterEach(async () => {
+		await testDeps()
+			.db.delete(settings)
+			.where(eq(settings.key, PASSWORD_LOGIN_SETTING.key));
+	});
+
+	const passwordOff = (db: ReturnType<typeof testDeps>["db"]) =>
+		upsertSetting(db, PASSWORD_LOGIN_SETTING.key, { enabled: false }, T0);
+
+	async function seedPasswordUser(
+		db: ReturnType<typeof testDeps>["db"],
+		role: "admin" | "viewer" = "viewer",
+	) {
+		const username = uid("pw");
+		await db.insert(users).values({
+			username,
+			role,
+			passwordHash: PASSWORD_HASH,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		return username;
+	}
+
+	it("password-only user cannot sign in when password login is off", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const username = await seedPasswordUser(deps.db);
+		const idHash = uid("h");
+		await insertSessionStmt(deps.db, { idHash, username, now: T0 });
+		expect(await canUserSignIn(deps.db, username)).toBe(true);
+		await passwordOff(deps.db);
+		expect(await canUserSignIn(deps.db, username)).toBe(false);
+		expect(await findSessionActor(deps.db, idHash, T0)).toBeUndefined();
+	});
+
+	it("SSO-bound user still signs in when password login is off", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps.db);
+		const email = `d-${crypto.randomUUID().slice(0, 8)}@x.io`;
+		await deps.db
+			.insert(ssoAllowedEmails)
+			.values({ providerId: pid, email, createdAt: T0 });
+		const username = uid("both");
+		await deps.db.insert(users).values({
+			username,
+			role: "viewer",
+			passwordHash: PASSWORD_HASH,
+			ssoProviderId: pid,
+			ssoSubject: "sub-d",
+			ssoEmail: email,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		await passwordOff(deps.db);
+		expect(await canUserSignIn(deps.db, username)).toBe(true);
+	});
+
+	it("corrupt row keeps password login", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const username = await seedPasswordUser(deps.db);
+		await deps.db.insert(settings).values({
+			key: PASSWORD_LOGIN_SETTING.key,
+			valueJson: "not json",
+			updatedAt: T0,
+		});
+		expect(await canUserSignIn(deps.db, username)).toBe(true);
+	});
+
+	it("last admin guard fails when only a password admin remains and password login is off", async () => {
+		const deps = testDeps({ now: () => T0 });
+		await seedPasswordUser(deps.db, "admin");
+		const err = await deps.db
+			.batch([passwordOff(deps.db), lastAdminGuardStmt(deps.db)])
+			.then(
+				() => null,
+				(e) => e as Error,
+			);
+		expect(err).not.toBeNull();
+		expect(isLastAdminGuardViolation(err)).toBe(true);
 	});
 });

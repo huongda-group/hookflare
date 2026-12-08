@@ -823,6 +823,10 @@ export const storageSettingsSchema = z
 		message: "Must be at least the hot retention",
 	});
 export type StorageSettings = z.infer<typeof storageSettingsSchema>;
+export const passwordLoginSettingSchema = z.strictObject({
+	enabled: z.boolean(),
+});
+export type PasswordLoginSetting = z.infer<typeof passwordLoginSettingSchema>;
 export const DEFAULT_STORAGE_SETTINGS: StorageSettings = {
 	archive_enabled: true,
 	hot_retention_days: 30,
