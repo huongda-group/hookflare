@@ -1,6 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
-import { apiTokens, sessions, settings } from "./schema";
+import { apiTokens, sessions, settings, users } from "./schema";
 
 export const canSignInSql = sql`(
   password_hash IS NOT NULL OR (
@@ -11,6 +11,18 @@ export const canSignInSql = sql`(
     )
   )
 )`;
+
+export async function canUserSignIn(
+	db: Db,
+	username: string,
+): Promise<boolean> {
+	const [row] = await db
+		.select({ username: users.username })
+		.from(users)
+		.where(sql`${users.username} = ${username} AND ${canSignInSql}`)
+		.limit(1);
+	return row !== undefined;
+}
 
 export const provenAdminSql = sql`(role = 'admin' AND disabled_at IS NULL AND ${canSignInSql})`;
 

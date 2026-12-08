@@ -236,6 +236,46 @@ describe("insertSsoSessionStmt", () => {
 	});
 });
 
+describe("insertSsoSessionStmt guards", () => {
+	it("inserts nothing for a disabled user or a changed binding", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
+		const disabled = "dis@x.io";
+		const rebound = "reb@x.io";
+		await deps.db.insert(ssoAllowedEmails).values([
+			{ providerId: pid, email: disabled, createdAt: T0 },
+			{ providerId: pid, email: rebound, createdAt: T0 },
+		]);
+		await seedUser(deps, disabled, {
+			ssoProviderId: pid,
+			ssoSubject: "sub-d",
+			ssoEmail: disabled,
+			disabledAt: T0,
+		});
+		await seedUser(deps, rebound, {
+			ssoProviderId: pid,
+			ssoSubject: "sub-r",
+			ssoEmail: rebound,
+		});
+		for (const [username, subject] of [
+			[disabled, "sub-d"],
+			[rebound, "sub-other"],
+		] as const) {
+			const [missed] = await deps.db.batch([
+				insertSsoSessionStmt(deps.db, {
+					idHash: `h-${username}`,
+					username,
+					providerId: pid,
+					subject,
+					now: T0,
+				}),
+			]);
+			expect(missed.meta.changes).toBe(0);
+		}
+		expect(await deps.db.select().from(sessions)).toEqual([]);
+	});
+});
+
 describe("provisionViewerStatements", () => {
 	it("creates a bound viewer with audit and session in one batch", async () => {
 		const deps = testDeps({ now: () => T0 });
@@ -272,5 +312,65 @@ describe("provisionViewerStatements", () => {
 			via: "sso",
 			provider_id: pid,
 		});
+	});
+
+	it("writes nothing (no user, no audit, no session) when the username already exists", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
+		const email = `${uid("taken")}@x.io`;
+		await seedUser(deps, email, { role: "viewer", passwordHash: "h" });
+		const before = await deps.db.select().from(auditLogs);
+		const results = await deps.db.batch(
+			provisionViewerStatements(deps.db, {
+				email,
+				providerId: pid,
+				subject: "sub-jit",
+				now: T0,
+				idHash: "h-jit",
+			}),
+		);
+		expect(results[0].meta.changes).toBe(0);
+		expect(await deps.db.select().from(auditLogs)).toEqual(before);
+		expect(
+			await deps.db.select().from(sessions).where(eq(sessions.username, email)),
+		).toEqual([]);
+		const [user] = await deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, email));
+		expect(user).toMatchObject({
+			role: "viewer",
+			passwordHash: "h",
+			ssoProviderId: null,
+			ssoSubject: null,
+		});
+	});
+
+	it("writes nothing when the provider subject is already bound to another username", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
+		const holder = `${uid("holder")}@x.io`;
+		await seedUser(deps, holder, {
+			ssoProviderId: pid,
+			ssoSubject: "sub-shared",
+			ssoEmail: holder,
+		});
+		const email = `${uid("fresh")}@x.io`;
+		const before = await deps.db.select().from(auditLogs);
+		const results = await deps.db.batch(
+			provisionViewerStatements(deps.db, {
+				email,
+				providerId: pid,
+				subject: "sub-shared",
+				now: T0,
+				idHash: "h-shared",
+			}),
+		);
+		expect(results[0].meta.changes).toBe(0);
+		expect(await deps.db.select().from(auditLogs)).toEqual(before);
+		expect(
+			await deps.db.select().from(users).where(eq(users.username, email)),
+		).toEqual([]);
+		expect(await deps.db.select().from(sessions)).toEqual([]);
 	});
 });

@@ -2,7 +2,12 @@ import { eq } from "drizzle-orm";
 import type { OidcClientConfig } from "../admin/auth/oidc-config";
 import type { Db } from "../deps";
 import type { AppEnv } from "../env";
-import { decryptSecret, encryptSecret, secretFingerprint } from "./crypto";
+import {
+	DecryptError,
+	decryptSecret,
+	encryptSecret,
+	secretFingerprint,
+} from "./crypto";
 import { ssoProviders } from "./db/schema";
 
 function providerAad(providerId: string): string {
@@ -20,25 +25,48 @@ export async function sealClientSecret(
 	};
 }
 
+export type EnabledProviderResult =
+	| { kind: "ok"; config: OidcClientConfig }
+	| { kind: "missing" }
+	| { kind: "broken" };
+
+export async function loadEnabledProviderResult(
+	db: Db,
+	env: AppEnv,
+	providerId: string,
+): Promise<EnabledProviderResult> {
+	const [row] = await db
+		.select()
+		.from(ssoProviders)
+		.where(eq(ssoProviders.id, providerId));
+	if (!row || row.enabled !== true) return { kind: "missing" };
+	let clientSecret: string;
+	try {
+		clientSecret = await decryptSecret(
+			env,
+			row.clientSecretEnc,
+			providerAad(providerId),
+		);
+	} catch (err) {
+		if (err instanceof DecryptError) return { kind: "broken" };
+		throw err;
+	}
+	return {
+		kind: "ok",
+		config: {
+			providerId: row.id,
+			issuer: row.issuer,
+			clientId: row.clientId,
+			clientSecret,
+		},
+	};
+}
+
 export async function loadEnabledProvider(
 	db: Db,
 	env: AppEnv,
 	providerId: string,
 ): Promise<OidcClientConfig | null> {
-	const [row] = await db
-		.select()
-		.from(ssoProviders)
-		.where(eq(ssoProviders.id, providerId));
-	if (!row || row.enabled !== true) return null;
-	const clientSecret = await decryptSecret(
-		env,
-		row.clientSecretEnc,
-		providerAad(providerId),
-	);
-	return {
-		providerId: row.id,
-		issuer: row.issuer,
-		clientId: row.clientId,
-		clientSecret,
-	};
+	const result = await loadEnabledProviderResult(db, env, providerId);
+	return result.kind === "ok" ? result.config : null;
 }

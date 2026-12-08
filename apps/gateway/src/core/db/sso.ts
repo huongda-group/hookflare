@@ -128,7 +128,7 @@ export function provisionViewerStatements(
 				updatedAt: a.now,
 				disabledAt: null,
 			})
-			.onConflictDoNothing({ target: users.username }),
+			.onConflictDoNothing(),
 		auditInsertIfChanged(db, {
 			actor: a.email,
 			action: "user.onboarded",

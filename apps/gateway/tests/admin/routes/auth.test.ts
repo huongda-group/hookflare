@@ -7,6 +7,8 @@ import {
 	apiTokens,
 	auditLogs,
 	sessions,
+	ssoAllowedEmails,
+	ssoProviders,
 	users,
 } from "../../../src/core/db/schema";
 import { getUser } from "../../../src/core/db/users";
@@ -29,6 +31,8 @@ beforeEach(async () => {
 	await shared.db.delete(sessions);
 	await shared.db.delete(apiTokens);
 	await shared.db.delete(users);
+	await shared.db.delete(ssoAllowedEmails);
+	await shared.db.delete(ssoProviders);
 });
 
 type RequestOpts = {
@@ -118,15 +122,16 @@ describe("GET /auth/state", () => {
 		const { sealClientSecret } = await import(
 			"../../../src/core/sso-providers"
 		);
-		const { ssoProviders } = await import("../../../src/core/db/schema");
 		const { newId } = await import("../../../src/core/ids");
 		const now = deps.now();
+		const ids: Record<string, string> = {};
 		for (const [name, enabled] of [
 			["Zulu", true],
 			["Alpha", true],
 			["Middle", false],
 		] as const) {
 			const id = newId("ssp", now);
+			ids[name] = id;
 			const sealed = await sealClientSecret(deps.env, id, "s3cr3t");
 			await deps.db.insert(ssoProviders).values({
 				id,
@@ -141,15 +146,18 @@ describe("GET /auth/state", () => {
 			});
 		}
 		const res = await request(deps, "GET", "/auth/state");
-		const body = (await res.json()) as {
-			sso_providers: { id: string; name: string }[];
-		};
-		expect(body.sso_providers.map((p) => p.name)).toEqual(["Alpha", "Zulu"]);
+		expect(await res.json()).toEqual({
+			setup_required: true,
+			turnstile_site_key: null,
+			sso_providers: [
+				{ id: ids.Alpha, name: "Alpha" },
+				{ id: ids.Zulu, name: "Zulu" },
+			],
+		});
 	});
 
 	it("keeps setup closed for an SSO-bound user of a disabled provider", async () => {
 		const deps = testDeps();
-		const { ssoProviders } = await import("../../../src/core/db/schema");
 		const { newId } = await import("../../../src/core/ids");
 		const { sealClientSecret } = await import(
 			"../../../src/core/sso-providers"
@@ -177,9 +185,38 @@ describe("GET /auth/state", () => {
 			ssoEmail: "bound@x.io",
 		});
 		const res = await request(deps, "GET", "/auth/state");
-		expect(
-			((await res.json()) as { setup_required: boolean }).setup_required,
-		).toBe(false);
+		expect(await res.json()).toEqual({
+			setup_required: false,
+			turnstile_site_key: null,
+			sso_providers: [],
+		});
+	});
+
+	it("reports setup required when only password-less rows exist", async () => {
+		const deps = testDeps();
+		await seedUser(deps, { username: "legacy", role: "operator" });
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toEqual({
+			setup_required: true,
+			turnstile_site_key: null,
+			sso_providers: [],
+		});
+	});
+
+	it("reports setup closed once a password exists", async () => {
+		const deps = testDeps();
+		await seedAdmin(deps);
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toEqual({
+			setup_required: false,
+			turnstile_site_key: null,
+			sso_providers: [],
+		});
+		const setup = await request(deps, "POST", "/auth/setup", {
+			body: { username: "another-admin", password: PASSWORD },
+		});
+		expect(setup.status).toBe(409);
+		expect(await setup.json()).toEqual({ error: "setup_closed" });
 	});
 
 	it("lets password setup succeed on a fresh DB", async () => {
@@ -198,10 +235,11 @@ describe("GET /auth/state", () => {
 			}),
 		});
 		const res = await request(deps, "GET", "/auth/state");
-		expect(
-			((await res.json()) as { turnstile_site_key: string | null })
-				.turnstile_site_key,
-		).toBe("site");
+		expect(await res.json()).toEqual({
+			setup_required: true,
+			turnstile_site_key: "site",
+			sso_providers: [],
+		});
 	});
 });
 

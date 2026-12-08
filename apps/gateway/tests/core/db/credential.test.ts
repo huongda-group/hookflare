@@ -2,8 +2,8 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
 	canSignInSql,
+	canUserSignIn,
 	lastAdminGuardStmt,
-	provenAdminSql,
 	revokeUsersAccessStmts,
 	setupDoneSql,
 } from "../../../src/core/db/credential";
@@ -139,8 +139,58 @@ describe("live sign-in predicate", () => {
 			.from(users)
 			.where(setupDoneSql);
 		expect(done.map((r) => r.username)).toContain(username);
-		expect(canSignInSql).toBeDefined();
-		expect(provenAdminSql).toBeDefined();
+		const live = await deps.db
+			.select({ username: users.username })
+			.from(users)
+			.where(canSignInSql);
+		expect(live.map((r) => r.username)).not.toContain(username);
+		expect(await canUserSignIn(deps.db, username)).toBe(false);
+	});
+
+	it("canUserSignIn follows the live predicate", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps.db);
+		const email = `c-${crypto.randomUUID().slice(0, 8)}@x.io`;
+		await deps.db
+			.insert(ssoAllowedEmails)
+			.values({ providerId: pid, email, createdAt: T0 });
+		const ssoUser = uid("sso");
+		const pwUser = uid("pw");
+		const bare = uid("bare");
+		await deps.db.insert(users).values([
+			{
+				username: ssoUser,
+				role: "viewer",
+				passwordHash: null,
+				ssoProviderId: pid,
+				ssoSubject: "sub-c",
+				ssoEmail: email,
+				createdAt: T0,
+				updatedAt: T0,
+			},
+			{
+				username: pwUser,
+				role: "viewer",
+				passwordHash: PASSWORD_HASH,
+				createdAt: T0,
+				updatedAt: T0,
+			},
+			{
+				username: bare,
+				role: "viewer",
+				passwordHash: null,
+				createdAt: T0,
+				updatedAt: T0,
+			},
+		]);
+		expect(await canUserSignIn(deps.db, ssoUser)).toBe(true);
+		expect(await canUserSignIn(deps.db, pwUser)).toBe(true);
+		expect(await canUserSignIn(deps.db, bare)).toBe(false);
+		expect(await canUserSignIn(deps.db, uid("ghost"))).toBe(false);
+		await deps.db
+			.delete(ssoAllowedEmails)
+			.where(eq(ssoAllowedEmails.providerId, pid));
+		expect(await canUserSignIn(deps.db, ssoUser)).toBe(false);
 	});
 });
 

@@ -204,7 +204,7 @@ export function userRoutes() {
 		const providerId = existing.ssoProviderId;
 		const email = existing.ssoEmail;
 		try {
-			const [revoked, cleared] = await db.batch([
+			await db.batch([
 				...revokeUsersAccessStmts(db, {
 					usersWhere: eq(users.username, username),
 					now: at,
@@ -219,8 +219,7 @@ export function userRoutes() {
 					})
 					.where(eq(users.username, username)),
 				auditInsertIfChanged(db, {
-					actor:
-						c.var.actor?.username ?? /* istanbul ignore next -- @preserve */ "",
+					actor: c.var.actor?.username ?? /* istanbul ignore next */ "",
 					action: "user.sso_unlinked",
 					resourceType: "user",
 					resourceId: username,
@@ -229,8 +228,6 @@ export function userRoutes() {
 				}),
 				lastAdminGuardStmt(db),
 			]);
-			void revoked;
-			void cleared;
 		} catch (err) {
 			if (isLastAdminGuardViolation(err))
 				return c.json({ error: "last_admin" }, 409);

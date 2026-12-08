@@ -746,6 +746,9 @@ describe("sso providers", () => {
 		expect(isAllowedOidcUrl("not a url")).toBe(false);
 		expect(isAllowedOidcUrl("http://example.com")).toBe(false);
 		expect(isAllowedOidcUrl("ftp://x")).toBe(false);
+		expect(isAllowedOidcUrl("http://localhost:8080/realms/dev")).toBe(true);
+		expect(isAllowedOidcUrl("http://127.0.0.1:9000")).toBe(true);
+		expect(isAllowedOidcUrl("http://localhost.example.com")).toBe(false);
 	});
 
 	it("requires at least one field on patch and caps the allowlist", () => {

@@ -352,6 +352,7 @@ export function ssoProviderRoutes() {
 				lastAdminGuardStmt(db),
 			]);
 		} catch (err) {
+			if (isUniqueViolation(err)) return c.json({ error: "conflict" }, 409);
 			if (isLastAdminGuardViolation(err))
 				return c.json({ error: "last_admin" }, 409);
 			throw err;

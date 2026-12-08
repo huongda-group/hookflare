@@ -96,6 +96,38 @@ function bearerRequest(deps: Deps, token: string, path: string) {
 	);
 }
 
+async function seedSsoAdmin(deps: Deps) {
+	const at = deps.now();
+	const providerId = newId("ssp", at);
+	const suffix = crypto.randomUUID().slice(0, 8);
+	const email = `ssoadmin-${suffix}@x.io`;
+	await deps.db.insert(ssoProviders).values({
+		id: providerId,
+		name: `P-${suffix}`,
+		issuer: `https://idp-${suffix}.example.com`,
+		clientId: "cid",
+		clientSecretEnc: "enc",
+		clientSecretFingerprint: "fp",
+		enabled: true,
+		createdAt: at,
+		updatedAt: at,
+	});
+	await deps.db
+		.insert(ssoAllowedEmails)
+		.values({ providerId, email, createdAt: at });
+	await deps.db.insert(users).values({
+		username: email,
+		role: "admin",
+		passwordHash: null,
+		ssoProviderId: providerId,
+		ssoSubject: `sub-${suffix}`,
+		ssoEmail: email,
+		createdAt: at,
+		updatedAt: at,
+	});
+	return { username: email, providerId };
+}
+
 describe("/users", () => {
 	it("creates a user, lowercases the username, and audits it", async () => {
 		const deps = testDeps();
@@ -226,6 +258,71 @@ describe("/users", () => {
 		expect(
 			(await auditRows(deps, api.username)).map((a) => a.action),
 		).not.toContain("user.role_changed");
+	});
+
+	it("counts an SSO-bound allowlisted admin on an enabled provider as a proven admin", async () => {
+		const deps = testDeps();
+		const api = await soleAdmin(deps);
+		const { username: ssoAdmin } = await seedSsoAdmin(deps);
+		const demoted = await api.request("PATCH", `/users/${api.username}`, {
+			role: "viewer",
+		});
+		expect(demoted.status).toBe(200);
+		const restored = await cookieRequest(
+			deps,
+			await userSession(deps, ssoAdmin),
+			"PATCH",
+			`/users/${api.username}`,
+			{ role: "admin" },
+		);
+		expect(restored.status).toBe(200);
+		const disabled = await cookieRequest(
+			deps,
+			await userSession(deps, ssoAdmin),
+			"PATCH",
+			`/users/${api.username}`,
+			{ disabled: true },
+		);
+		expect(disabled.status).toBe(200);
+		const [row] = await deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, api.username));
+		expect(row.disabledAt).not.toBeNull();
+	});
+
+	it("refuses to demote the last password admin when the SSO admin's email left the allowlist", async () => {
+		const deps = testDeps();
+		const api = await soleAdmin(deps);
+		const { providerId } = await seedSsoAdmin(deps);
+		await deps.db
+			.delete(ssoAllowedEmails)
+			.where(eq(ssoAllowedEmails.providerId, providerId));
+		const res = await api.request("PATCH", `/users/${api.username}`, {
+			role: "viewer",
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "last_admin" });
+		const [row] = await deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, api.username));
+		expect(row.role).toBe("admin");
+	});
+
+	it("refuses to demote the last password admin when the SSO admin's provider is disabled", async () => {
+		const deps = testDeps();
+		const api = await soleAdmin(deps);
+		const { providerId } = await seedSsoAdmin(deps);
+		await deps.db
+			.update(ssoProviders)
+			.set({ enabled: false })
+			.where(eq(ssoProviders.id, providerId));
+		const res = await api.request("PATCH", `/users/${api.username}`, {
+			role: "viewer",
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "last_admin" });
 	});
 
 	it("refuses to let an admin disable themselves", async () => {

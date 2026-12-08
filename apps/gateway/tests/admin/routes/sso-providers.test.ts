@@ -21,7 +21,12 @@ import {
 import { newId } from "../../../src/core/ids";
 import { sealClientSecret } from "../../../src/core/sso-providers";
 import type { Deps } from "../../../src/deps";
-import { adminApp, auditRows, seedAdminProject } from "../../helpers/admin";
+import {
+	adminApp,
+	auditRows,
+	beforeNextBatch,
+	seedAdminProject,
+} from "../../helpers/admin";
 import { testDeps } from "../../helpers/deps";
 import { faultyDeps } from "../../helpers/faults";
 
@@ -87,6 +92,35 @@ async function seedBoundUser(
 	};
 	await insertApiTokenStmt(deps.db, tok);
 	return { sessionHash: h, tokenId: tok.id };
+}
+
+async function accessOf(deps: Deps, username: string) {
+	const sessionRows = await deps.db
+		.select({ idHash: sessions.idHash })
+		.from(sessions)
+		.where(eq(sessions.username, username));
+	const tokenRows = await deps.db
+		.select({ revokedAt: apiTokens.revokedAt })
+		.from(apiTokens)
+		.where(eq(apiTokens.username, username));
+	return {
+		sessions: sessionRows.length,
+		tokens: tokenRows.map((t) => t.revokedAt),
+	};
+}
+
+async function seedToken(deps: Deps, username: string) {
+	const now = deps.now();
+	await insertApiTokenStmt(deps.db, {
+		id: newId("tok", now),
+		tokenHash: `hash-extra-${username}`,
+		username,
+		name: "t",
+		createdAt: now,
+		expiresAt: null,
+		lastUsedAt: null,
+		revokedAt: null,
+	});
 }
 
 beforeEach(async () => {
@@ -239,13 +273,19 @@ describe("sso providers CRUD", () => {
 		await deps.db
 			.insert(ssoAllowedEmails)
 			.values({ providerId: id, email, createdAt: T0 });
-		const { sessionHash } = await seedBoundUser(deps, id, email);
+		await seedBoundUser(deps, id, email);
+		expect(await accessOf(deps, email)).toEqual({
+			sessions: 1,
+			tokens: [null],
+		});
 		const res = await api.request("PATCH", `/sso-providers/${id}`, {
 			enabled: false,
 		});
 		expect(res.status).toBe(200);
-		expect(await findSessionActor(deps.db, sessionHash, T0)).toBeUndefined();
-		expect(await findTokenActor(deps.db, `hash-${email}`, T0)).toBeUndefined();
+		expect(await accessOf(deps, email)).toEqual({
+			sessions: 0,
+			tokens: [T0 + 1],
+		});
 	});
 
 	it("refuses to disable the only proven admin path with 409", async () => {
@@ -274,6 +314,7 @@ describe("sso providers CRUD", () => {
 			username: email,
 			now: T0,
 		});
+		await seedToken(deps, email);
 		const app = createApp({ createDeps: () => deps });
 		const res = await app.request(
 			`https://hookflare.example.com/api/admin/v1/sso-providers/${id}`,
@@ -295,6 +336,10 @@ describe("sso providers CRUD", () => {
 			.from(ssoProviders)
 			.where(eq(ssoProviders.id, id));
 		expect(row?.enabled).toBe(true);
+		expect(await accessOf(deps, email)).toEqual({
+			sessions: 1,
+			tokens: [null],
+		});
 	});
 
 	it("delete with sole SSO admin fails, with password admin succeeds and unbinds", async () => {
@@ -323,6 +368,7 @@ describe("sso providers CRUD", () => {
 			username: soloEmail,
 			now: T0,
 		});
+		await seedToken(soloDeps, soloEmail);
 		const soloApp = createApp({ createDeps: () => soloDeps });
 		const fail = await soloApp.request(
 			`https://hookflare.example.com/api/admin/v1/sso-providers/${soloP.id}`,
@@ -338,6 +384,16 @@ describe("sso providers CRUD", () => {
 			soloDeps.env,
 		);
 		expect(fail.status).toBe(409);
+		expect(await fail.json()).toEqual({ error: "last_admin" });
+		expect(await accessOf(soloDeps, soloEmail)).toEqual({
+			sessions: 1,
+			tokens: [null],
+		});
+		const [soloUser] = await soloDeps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, soloEmail));
+		expect(soloUser?.ssoProviderId).toBe(soloP.id);
 
 		const deps = testDeps({ now: () => T0 });
 		const api = await adminApp(deps, { role: "admin" });
@@ -350,8 +406,17 @@ describe("sso providers CRUD", () => {
 			.insert(ssoAllowedEmails)
 			.values({ providerId: id, email, createdAt: T0 });
 		await seedBoundUser(deps, id, email);
+		await deps.db
+			.update(users)
+			.set({ passwordHash: "h" })
+			.where(eq(users.username, email));
+		expect(await accessOf(deps, email)).toEqual({
+			sessions: 1,
+			tokens: [null],
+		});
 		const res = await api.request("DELETE", `/sso-providers/${id}`);
 		expect(res.status).toBe(204);
+		expect(await accessOf(deps, email)).toEqual({ sessions: 0, tokens: [T0] });
 		const [user] = await deps.db
 			.select()
 			.from(users)
@@ -409,16 +474,45 @@ describe("sso allowlist", () => {
 		await api.request("PUT", `/sso-providers/${id}/emails`, { emails: [a, b] });
 		const { sessionHash: hB } = await seedBoundUser(deps, id, b);
 		await seedBoundUser(deps, id, a);
+		expect(await accessOf(deps, b)).toEqual({ sessions: 1, tokens: [null] });
 		const put = await api.request("PUT", `/sso-providers/${id}/emails`, {
 			emails: [a],
 		});
 		expect(put.status).toBe(200);
-		expect(await findSessionActor(deps.db, hB, T0)).toBeUndefined();
+		expect(await accessOf(deps, b)).toEqual({ sessions: 0, tokens: [T0] });
+		expect(await accessOf(deps, a)).toEqual({ sessions: 1, tokens: [null] });
 		const readd = await api.request("PUT", `/sso-providers/${id}/emails`, {
 			emails: [a, b],
 		});
 		expect(readd.status).toBe(200);
+		expect(await accessOf(deps, b)).toEqual({ sessions: 0, tokens: [T0] });
 		expect(await findSessionActor(deps.db, hB, T0)).toBeUndefined();
+		expect(await findTokenActor(deps.db, `hash-${b}`, T0)).toBeUndefined();
+	});
+
+	it("answers 409 conflict when a concurrent PUT inserts the same email first", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		const { id } = await seedProvider(deps, {
+			name: "P",
+			issuer: "https://p.example.com",
+		});
+		const before = (await auditRows(deps, id)).length;
+		beforeNextBatch(deps, () =>
+			deps.db
+				.insert(ssoAllowedEmails)
+				.values({ providerId: id, email: "race@x.io", createdAt: T0 }),
+		);
+		const res = await api.request("PUT", `/sso-providers/${id}/emails`, {
+			emails: ["race@x.io", "other@x.io"],
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "conflict" });
+		const list = (await (
+			await api.request("GET", `/sso-providers/${id}/emails`)
+		).json()) as { emails: string[] };
+		expect(list.emails).toEqual(["race@x.io"]);
+		expect((await auditRows(deps, id)).length).toBe(before);
 	});
 
 	it("rejects an invalid line with 400 and writes nothing", async () => {
