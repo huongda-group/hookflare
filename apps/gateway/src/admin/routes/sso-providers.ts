@@ -9,7 +9,7 @@ import {
 } from "@hookflare/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { secretFingerprint } from "../../core/crypto";
+import { SecretKeyError, secretFingerprint } from "../../core/crypto";
 import {
 	lastAdminGuardStmt,
 	revokeUsersAccessStmts,
@@ -67,6 +67,21 @@ async function countsFor(
 	return { allowed: allowed.length, bound: boundRows.length };
 }
 
+async function trySealClientSecret(
+	env: Parameters<typeof sealClientSecret>[0],
+	providerId: string,
+	secret: string,
+): Promise<Awaited<ReturnType<typeof sealClientSecret>> | null> {
+	try {
+		return await sealClientSecret(env, providerId, secret);
+	} catch (err) {
+		if (err instanceof SecretKeyError) return null;
+		throw err;
+	}
+}
+
+const SECRETS_KEY_UNAVAILABLE = { error: "secrets_key_unavailable" } as const;
+
 export function ssoProviderRoutes() {
 	const routes = new Hono();
 	const guard = requirePermission("users.manage");
@@ -83,7 +98,8 @@ export function ssoProviderRoutes() {
 		const v = body.value;
 		const at = now();
 		const id = newId("ssp", at);
-		const sealed = await sealClientSecret(env, id, v.client_secret);
+		const sealed = await trySealClientSecret(env, id, v.client_secret);
+		if (!sealed) return c.json(SECRETS_KEY_UNAVAILABLE, 503);
 		try {
 			await db.batch([
 				db.insert(ssoProviders).values({
@@ -158,7 +174,8 @@ export function ssoProviderRoutes() {
 		if (v.client_secret !== undefined) {
 			const fp = await secretFingerprint(v.client_secret);
 			if (fp !== before.clientSecretFingerprint) {
-				const sealed = await sealClientSecret(env, id, v.client_secret);
+				const sealed = await trySealClientSecret(env, id, v.client_secret);
+				if (!sealed) return c.json(SECRETS_KEY_UNAVAILABLE, 503);
 				clientSecretEnc = sealed.clientSecretEnc;
 				clientSecretFingerprint = sealed.clientSecretFingerprint;
 				diff.fingerprint = {

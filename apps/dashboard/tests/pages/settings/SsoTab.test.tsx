@@ -378,6 +378,93 @@ describe("SsoTab edge cases", () => {
 		expect(screen.queryByText("boom")).not.toBeInTheDocument();
 	});
 
+	it("explains which field is invalid in the provider dialog", async () => {
+		stubProviders();
+		server.use(
+			http.post(apiUrl("/sso-providers"), () =>
+				HttpResponse.json(
+					{
+						error: "invalid_request",
+						issues: [
+							{ path: "reason", code: "custom", message: "Invalid input" },
+							{ path: "issuer", code: "custom", message: "Invalid input" },
+						],
+					},
+					{ status: 400 },
+				),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("button", { name: "Add provider" }),
+		);
+		await user.type(screen.getByLabelText("Name"), "Z");
+		await user.type(screen.getByLabelText("Issuer"), "dasd");
+		await user.type(screen.getByLabelText("Client ID"), "cid");
+		await user.type(screen.getByLabelText("Client secret"), "s");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(
+			await screen.findByText(
+				"Issuer must be an https:// URL, for example https://accounts.google.com (http:// is allowed only for localhost).",
+			),
+		).toBeInTheDocument();
+	});
+
+	it("explains a missing SECRETS_KEY in the provider dialog", async () => {
+		stubProviders();
+		server.use(
+			http.post(apiUrl("/sso-providers"), () =>
+				HttpResponse.json(
+					{ error: "secrets_key_unavailable" },
+					{ status: 503 },
+				),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("button", { name: "Add provider" }),
+		);
+		await user.type(screen.getByLabelText("Name"), "K");
+		await user.type(screen.getByLabelText("Issuer"), "https://k.example.com");
+		await user.type(screen.getByLabelText("Client ID"), "cid");
+		await user.type(screen.getByLabelText("Client secret"), "s");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(
+			await screen.findByText(
+				"The server cannot encrypt the client secret because SECRETS_KEY is missing or invalid. Set SECRETS_KEY (openssl rand -base64 32) and restart the server.",
+			),
+		).toBeInTheDocument();
+	});
+
+	it("falls back when no invalid field is known", async () => {
+		stubProviders();
+		server.use(
+			http.post(apiUrl("/sso-providers"), () =>
+				HttpResponse.json(
+					{
+						error: "invalid_request",
+						issues: [
+							{ path: "reason", code: "custom", message: "Invalid input" },
+						],
+					},
+					{ status: 400 },
+				),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("button", { name: "Add provider" }),
+		);
+		await user.type(screen.getByLabelText("Name"), "W");
+		await user.type(screen.getByLabelText("Issuer"), "https://w.example.com");
+		await user.type(screen.getByLabelText("Client ID"), "cid");
+		await user.type(screen.getByLabelText("Client secret"), "s");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(
+			await screen.findByText("Could not save the provider. Try again."),
+		).toBeInTheDocument();
+	});
+
 	it("shows non-Api errors in the provider dialog", async () => {
 		stubProviders();
 		server.use(http.post(apiUrl("/sso-providers"), () => HttpResponse.error()));

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomToken, sha256Hex } from "../../../src/admin/auth/secrets";
 import { createApp } from "../../../src/app";
 import {
@@ -28,6 +28,7 @@ import {
 	seedAdminProject,
 } from "../../helpers/admin";
 import { testDeps } from "../../helpers/deps";
+import { testEnv } from "../../helpers/env";
 import { faultyDeps } from "../../helpers/faults";
 
 const T0 = 1_800_000_000_000;
@@ -858,5 +859,54 @@ describe("sso providers edge cases", () => {
 				})
 			).status,
 		).toBe(500);
+	});
+});
+
+describe("sso providers without a usable SECRETS_KEY", () => {
+	const keyless = () =>
+		testDeps({ now: () => T0, env: { ...testEnv(), SECRETS_KEY: "" } });
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("returns 503 secrets_key_unavailable on create", async () => {
+		const deps = keyless();
+		const api = await adminApp(deps, { role: "admin" });
+		const res = await api.request("POST", "/sso-providers", {
+			name: "Acme",
+			issuer: "https://acme.example.com",
+			client_id: CLIENT_ID,
+			client_secret: CLIENT_SECRET,
+		});
+		expect(res.status).toBe(503);
+		expect(await res.json()).toEqual({ error: "secrets_key_unavailable" });
+		expect(await deps.db.select().from(ssoProviders).all()).toHaveLength(0);
+	});
+
+	it("returns 503 secrets_key_unavailable when rotating the secret", async () => {
+		const { id } = await seedProvider(testDeps({ now: () => T0 }));
+		const deps = keyless();
+		const api = await adminApp(deps, { role: "admin" });
+		const res = await api.request("PATCH", `/sso-providers/${id}`, {
+			client_secret: "a-brand-new-secret",
+		});
+		expect(res.status).toBe(503);
+		expect(await res.json()).toEqual({ error: "secrets_key_unavailable" });
+	});
+
+	it("still fails with 500 on other encryption errors", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const api = await adminApp(deps, { role: "admin" });
+		vi.spyOn(crypto.subtle, "encrypt").mockRejectedValueOnce(
+			new Error("encrypt failed"),
+		);
+		const res = await api.request("POST", "/sso-providers", {
+			name: "Acme",
+			issuer: "https://acme.example.com",
+			client_id: CLIENT_ID,
+			client_secret: CLIENT_SECRET,
+		});
+		expect(res.status).toBe(500);
 	});
 });
