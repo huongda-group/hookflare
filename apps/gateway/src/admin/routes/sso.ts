@@ -107,7 +107,11 @@ export function ssoRoutes() {
 		) {
 			return fail("sso_failed", { reason: "invalid_flow" });
 		}
-		const config = await loadEnabledProvider(db, c.var.deps.env, flow.providerId);
+		const config = await loadEnabledProvider(
+			db,
+			c.var.deps.env,
+			flow.providerId,
+		);
 		if (!config) {
 			return fail("sso_failed", { reason: "provider_gone" });
 		}

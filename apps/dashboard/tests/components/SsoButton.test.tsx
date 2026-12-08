@@ -4,7 +4,9 @@ import { SsoButton } from "@/components/SsoButton";
 
 describe("SsoButton", () => {
 	it("links to the provider start route with a safe next", () => {
-		render(<SsoButton providerId="ssp_123" name="Fake IdP" next="/events?x=1" />);
+		render(
+			<SsoButton providerId="ssp_123" name="Fake IdP" next="/events?x=1" />,
+		);
 		const link = screen.getByRole("link", { name: "Sign in with Fake IdP" });
 		expect(link).toHaveAttribute(
 			"href",
@@ -13,7 +15,13 @@ describe("SsoButton", () => {
 	});
 
 	it("falls back to / for an unsafe next", () => {
-		render(<SsoButton providerId="ssp_123" name="Fake IdP" next="https://evil.example" />);
+		render(
+			<SsoButton
+				providerId="ssp_123"
+				name="Fake IdP"
+				next="https://evil.example"
+			/>,
+		);
 		const link = screen.getByRole("link", { name: "Sign in with Fake IdP" });
 		expect(link).toHaveAttribute(
 			"href",

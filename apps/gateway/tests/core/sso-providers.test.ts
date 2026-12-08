@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { DecryptError } from "../../src/core/crypto";
+import { ssoProviders } from "../../src/core/db/schema";
+import { newId } from "../../src/core/ids";
 import {
 	loadEnabledProvider,
 	sealClientSecret,
 } from "../../src/core/sso-providers";
-import { ssoProviders } from "../../src/core/db/schema";
-import { newId } from "../../src/core/ids";
 import { testDeps } from "../helpers/deps";
 
 const T0 = 1_800_000_000_000;
@@ -14,8 +14,11 @@ describe("sealClientSecret and loadEnabledProvider", () => {
 	it("round-trips the secret through an enabled provider", async () => {
 		const deps = testDeps({ now: () => T0 });
 		const id = newId("ssp", T0);
-		const { clientSecretEnc, clientSecretFingerprint } =
-			await sealClientSecret(deps.env, id, "super-secret");
+		const { clientSecretEnc, clientSecretFingerprint } = await sealClientSecret(
+			deps.env,
+			id,
+			"super-secret",
+		);
 		expect(clientSecretFingerprint.length).toBeGreaterThan(0);
 		await deps.db.insert(ssoProviders).values({
 			id,
@@ -52,7 +55,9 @@ describe("sealClientSecret and loadEnabledProvider", () => {
 			createdAt: T0,
 			updatedAt: T0,
 		});
-		await expect(loadEnabledProvider(deps.db, deps.env, id)).resolves.toBeNull();
+		await expect(
+			loadEnabledProvider(deps.db, deps.env, id),
+		).resolves.toBeNull();
 		await expect(
 			loadEnabledProvider(deps.db, deps.env, "ssp_00000000000000000000000000"),
 		).resolves.toBeNull();
@@ -74,8 +79,8 @@ describe("sealClientSecret and loadEnabledProvider", () => {
 			createdAt: T0,
 			updatedAt: T0,
 		});
-		await expect(loadEnabledProvider(deps.db, deps.env, b)).rejects.toBeInstanceOf(
-			DecryptError,
-		);
+		await expect(
+			loadEnabledProvider(deps.db, deps.env, b),
+		).rejects.toBeInstanceOf(DecryptError);
 	});
 });

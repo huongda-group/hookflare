@@ -1,10 +1,10 @@
+import { isAllowedOidcUrl } from "@hookflare/shared";
 import {
 	createLocalJWKSet,
 	decodeProtectedHeader,
 	type JSONWebKeySet,
 	jwtVerify,
 } from "jose";
-import { isAllowedOidcUrl } from "@hookflare/shared";
 import { normalizeEmail, type OidcClientConfig } from "./oidc-config";
 
 export type OidcProvider = {

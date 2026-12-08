@@ -1,9 +1,9 @@
 import { and, asc, count, eq } from "drizzle-orm";
 import type { Db } from "../../deps";
 import {
+	type SsoProviderRow,
 	ssoAllowedEmails,
 	ssoProviders,
-	type SsoProviderRow,
 	users,
 } from "./schema";
 
@@ -15,7 +15,11 @@ export type SsoProviderWithCounts = SsoProviderRow & {
 export async function listSsoProviders(
 	db: Db,
 ): Promise<SsoProviderWithCounts[]> {
-	const rows = await db.select().from(ssoProviders).orderBy(asc(ssoProviders.createdAt)).all();
+	const rows = await db
+		.select()
+		.from(ssoProviders)
+		.orderBy(asc(ssoProviders.createdAt))
+		.all();
 	return Promise.all(
 		rows.map(async (row) => {
 			const allowedRows = await db

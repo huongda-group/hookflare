@@ -351,14 +351,18 @@ describe("LoginPage single sign-on", () => {
 		]);
 		renderApp("/login?next=/events");
 		const links = await screen.findAllByRole("link", { name: /Sign in with/ });
-		expect(links.map((l) => l.textContent)).toEqual(["Sign in with B IdP", "Sign in with A IdP"]);
+		expect(links.map((l) => l.textContent)).toEqual([
+			"Sign in with B IdP",
+			"Sign in with A IdP",
+		]);
 		expect(links[0]).toHaveAttribute(
 			"href",
 			"/api/admin/v1/auth/sso/ssp_b/start?next=%2Fevents",
 		);
 		const divider = screen.getByText("or");
 		expect(
-			links[0].compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
+			links[0].compareDocumentPosition(divider) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 	});
 
@@ -417,8 +421,7 @@ describe("LoginPage single sign-on", () => {
 			),
 		);
 		const { user } = renderApp("/login?sso_error=sso_not_allowed");
-		const ssoText =
-			"This email is not allowed to sign in with single sign-on.";
+		const ssoText = "This email is not allowed to sign in with single sign-on.";
 		expect(await screen.findByText(ssoText)).toBeInTheDocument();
 		await user.type(await screen.findByLabelText("Username"), "admin");
 		await user.type(screen.getByLabelText("Password"), "wrong-password-xx");

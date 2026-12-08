@@ -32,7 +32,8 @@ export async function resolveSsoUser(
 		.where(eq(users.username, a.email))
 		.get();
 	if (!byUsername) return { kind: "none" };
-	if (byUsername.ssoSubject === null) return { kind: "linkable", user: byUsername };
+	if (byUsername.ssoSubject === null)
+		return { kind: "linkable", user: byUsername };
 	return { kind: "conflict" };
 }
 

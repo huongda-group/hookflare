@@ -260,16 +260,10 @@ describe("revokeUsersAccessStmts", () => {
 		);
 
 		expect(
-			await deps.db
-				.select()
-				.from(sessions)
-				.where(eq(sessions.idHash, hA)),
+			await deps.db.select().from(sessions).where(eq(sessions.idHash, hA)),
 		).toHaveLength(0);
 		expect(
-			await deps.db
-				.select()
-				.from(sessions)
-				.where(eq(sessions.idHash, hB)),
+			await deps.db.select().from(sessions).where(eq(sessions.idHash, hB)),
 		).toHaveLength(1);
 		const [afterLive] = await deps.db
 			.select()

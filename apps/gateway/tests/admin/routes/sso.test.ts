@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { resetOidcCacheForTests } from "../../../src/admin/auth/oidc";
 import { hashPassword } from "../../../src/admin/auth/password";
 import { createApp } from "../../../src/app";
-import { sealClientSecret } from "../../../src/core/sso-providers";
 import {
 	auditLogs,
 	sessions,
@@ -12,9 +11,10 @@ import {
 	users,
 } from "../../../src/core/db/schema";
 import { newId } from "../../../src/core/ids";
+import { sealClientSecret } from "../../../src/core/sso-providers";
 import type { Deps } from "../../../src/deps";
-import { testDeps } from "../../helpers/deps";
 import { beforeNextBatch } from "../../helpers/admin";
+import { testDeps } from "../../helpers/deps";
 import { testEnv } from "../../helpers/env";
 import { createFakeIdp } from "../../helpers/fake-idp";
 
@@ -31,7 +31,9 @@ type Fixture = {
 	providerId: string;
 };
 
-async function setupProvider(opts: { allow: string[]; enabled?: boolean } = { allow: [] }) {
+async function setupProvider(
+	opts: { allow: string[]; enabled?: boolean } = { allow: [] },
+) {
 	resetOidcCacheForTests();
 	const fake = await createFakeIdp();
 	const deps = testDeps({
@@ -70,7 +72,11 @@ function request(
 	path: string,
 	opts: { headers?: Record<string, string> } = {},
 ) {
-	return app.request(`${ORIGIN}${path}`, { method, headers: opts.headers }, deps.env);
+	return app.request(
+		`${ORIGIN}${path}`,
+		{ method, headers: opts.headers },
+		deps.env,
+	);
 }
 
 async function startFlow(t: Fixture, next?: string, ip = "203.0.113.7") {
@@ -126,9 +132,15 @@ function validClaims(
 }
 
 function callbackRequest(t: Fixture, query: string, cookie: string) {
-	return request(t.deps, t.app, "GET", `/api/admin/v1/auth/sso/callback${query}`, {
-		headers: cookie ? { cookie } : {},
-	});
+	return request(
+		t.deps,
+		t.app,
+		"GET",
+		`/api/admin/v1/auth/sso/callback${query}`,
+		{
+			headers: cookie ? { cookie } : {},
+		},
+	);
 }
 
 async function sessionCount(deps: Deps): Promise<number> {
@@ -136,7 +148,9 @@ async function sessionCount(deps: Deps): Promise<number> {
 }
 
 function sessionCookieOf(res: Response): string {
-	const all = res.headers.getSetCookie?.() ?? [res.headers.get("set-cookie") ?? ""];
+	const all = res.headers.getSetCookie?.() ?? [
+		res.headers.get("set-cookie") ?? "",
+	];
 	const found = all.find((h) => h.startsWith("hookflare_session="));
 	return (found?.split(";")[0] ?? "").trim();
 }
@@ -181,24 +195,53 @@ describe("sso callback", () => {
 		const started = await startFlow(t, "/events?x=1");
 		expect(started.res.status).toBe(302);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email),
+		);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
 		expect(res.headers.get("location")).toBe("/events?x=1");
-		const [user] = await t.deps.db.select().from(users).where(eq(users.username, email));
+		const [user] = await t.deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, email));
 		expect(user?.role).toBe("viewer");
-		const audits = await t.deps.db.select().from(auditLogs).where(eq(auditLogs.resourceId, email));
+		const audits = await t.deps.db
+			.select()
+			.from(auditLogs)
+			.where(eq(auditLogs.resourceId, email));
 		expect(audits).toHaveLength(1);
-		expect(audits[0].diffJson).toMatchObject({ via: "sso", provider_id: t.providerId });
+		expect(audits[0].diffJson).toMatchObject({
+			via: "sso",
+			provider_id: t.providerId,
+		});
 	});
 
 	it("refuses an email not on the allowlist", async () => {
 		const t = await setupProvider({ allow: ["allowed@x.io"] });
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), "stranger@example.com"));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
-		expect(res.headers.get("location")).toBe("/login?sso_error=sso_not_allowed");
+		await signFor(
+			t,
+			validClaims(
+				t.fake.issuer,
+				nonceOf(started.location),
+				"stranger@example.com",
+			),
+		);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
+		expect(res.headers.get("location")).toBe(
+			"/login?sso_error=sso_not_allowed",
+		);
 	});
 
 	it("signs in an already bound user", async () => {
@@ -216,8 +259,15 @@ describe("sso callback", () => {
 		});
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"),
+		);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
 		expect(sessionCookieOf(res)).not.toBe("");
 	});
@@ -238,9 +288,18 @@ describe("sso callback", () => {
 		});
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
-		expect(res.headers.get("location")).toBe("/login?sso_error=sso_disabled_user");
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"),
+		);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
+		expect(res.headers.get("location")).toBe(
+			"/login?sso_error=sso_disabled_user",
+		);
 	});
 
 	it("links an existing password user and keeps the password", async () => {
@@ -257,10 +316,20 @@ describe("sso callback", () => {
 		});
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-link"));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-link"),
+		);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
-		const [user] = await t.deps.db.select().from(users).where(eq(users.username, email));
+		const [user] = await t.deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, email));
 		expect(user?.ssoSubject).toBe("sub-link");
 		expect(user?.passwordHash).toBe(pwHash);
 	});
@@ -269,12 +338,25 @@ describe("sso callback", () => {
 		const email = `conf-${crypto.randomUUID().slice(0, 8)}@x.io`;
 		const a = await setupProvider({ allow: [email] });
 		const startedA = await startFlow(a);
-		await signFor(a, validClaims(a.fake.issuer, nonceOf(startedA.location), email, "sub-a"));
-		const resA = await callbackRequest(a, `?code=c&state=${stateOf(startedA.location)}`, startedA.flowCookie);
+		await signFor(
+			a,
+			validClaims(a.fake.issuer, nonceOf(startedA.location), email, "sub-a"),
+		);
+		const resA = await callbackRequest(
+			a,
+			`?code=c&state=${stateOf(startedA.location)}`,
+			startedA.flowCookie,
+		);
 		expect(resA.status).toBe(302);
 
-		const fakeB = await createFakeIdp({ issuer: "https://other-idp.example.com" });
-		const depsB = testDeps({ fetch: fakeB.fetch, env: testEnv(), now: () => NOW });
+		const fakeB = await createFakeIdp({
+			issuer: "https://other-idp.example.com",
+		});
+		const depsB = testDeps({
+			fetch: fakeB.fetch,
+			env: testEnv(),
+			now: () => NOW,
+		});
 		const providerB = newId("ssp", NOW);
 		const sealedB = await sealClientSecret(depsB.env, providerB, CLIENT_SECRET);
 		await depsB.db.insert(ssoProviders).values({
@@ -293,8 +375,15 @@ describe("sso callback", () => {
 			email,
 			createdAt: NOW,
 		});
-		const appB = createApp({ createDeps: () => ({ ...depsB, fetch: fakeB.fetch }) });
-		const tB: Fixture = { fake: fakeB, deps: depsB, app: appB, providerId: providerB };
+		const appB = createApp({
+			createDeps: () => ({ ...depsB, fetch: fakeB.fetch }),
+		});
+		const tB: Fixture = {
+			fake: fakeB,
+			deps: depsB,
+			app: appB,
+			providerId: providerB,
+		};
 		const startedB = await startFlow(tB);
 		await signFor(tB, {
 			iss: fakeB.issuer,
@@ -306,8 +395,14 @@ describe("sso callback", () => {
 			email,
 			email_verified: true,
 		});
-		const resB = await callbackRequest(tB, `?code=c&state=${stateOf(startedB.location)}`, startedB.flowCookie);
-		expect(resB.headers.get("location")).toBe("/login?sso_error=sso_identity_conflict");
+		const resB = await callbackRequest(
+			tB,
+			`?code=c&state=${stateOf(startedB.location)}`,
+			startedB.flowCookie,
+		);
+		expect(resB.headers.get("location")).toBe(
+			"/login?sso_error=sso_identity_conflict",
+		);
 	});
 
 	it("links the second provider after unlink clears the binding", async () => {
@@ -323,9 +418,18 @@ describe("sso callback", () => {
 			createdAt: NOW,
 			updatedAt: NOW,
 		});
-		await a.deps.db.update(users).set({ ssoProviderId: null, ssoSubject: null, ssoEmail: null }).where(eq(users.username, email));
-		const fakeB = await createFakeIdp({ issuer: "https://relink-idp.example.com" });
-		const depsB = testDeps({ fetch: fakeB.fetch, env: testEnv(), now: () => NOW });
+		await a.deps.db
+			.update(users)
+			.set({ ssoProviderId: null, ssoSubject: null, ssoEmail: null })
+			.where(eq(users.username, email));
+		const fakeB = await createFakeIdp({
+			issuer: "https://relink-idp.example.com",
+		});
+		const depsB = testDeps({
+			fetch: fakeB.fetch,
+			env: testEnv(),
+			now: () => NOW,
+		});
 		const providerB = newId("ssp", NOW);
 		const sealedB = await sealClientSecret(depsB.env, providerB, CLIENT_SECRET);
 		await depsB.db.insert(ssoProviders).values({
@@ -339,9 +443,18 @@ describe("sso callback", () => {
 			createdAt: NOW,
 			updatedAt: NOW,
 		});
-		await depsB.db.insert(ssoAllowedEmails).values({ providerId: providerB, email, createdAt: NOW });
-		const appB = createApp({ createDeps: () => ({ ...depsB, fetch: fakeB.fetch }) });
-		const tB: Fixture = { fake: fakeB, deps: depsB, app: appB, providerId: providerB };
+		await depsB.db
+			.insert(ssoAllowedEmails)
+			.values({ providerId: providerB, email, createdAt: NOW });
+		const appB = createApp({
+			createDeps: () => ({ ...depsB, fetch: fakeB.fetch }),
+		});
+		const tB: Fixture = {
+			fake: fakeB,
+			deps: depsB,
+			app: appB,
+			providerId: providerB,
+		};
 		const started = await startFlow(tB);
 		const state = stateOf(started.location);
 		await signFor(tB, {
@@ -354,9 +467,16 @@ describe("sso callback", () => {
 			email,
 			email_verified: true,
 		});
-		const res = await callbackRequest(tB, `?code=c&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			tB,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
-		const [user] = await depsB.db.select().from(users).where(eq(users.username, email));
+		const [user] = await depsB.db
+			.select()
+			.from(users)
+			.where(eq(users.username, email));
 		expect(user?.ssoSubject).toBe("sub-new");
 		expect(user?.ssoProviderId).toBe(providerB);
 	});
@@ -366,9 +486,19 @@ describe("sso callback", () => {
 		const t = await setupProvider({ allow: [email] });
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await t.deps.db.update(ssoProviders).set({ enabled: false }).where(eq(ssoProviders.id, t.providerId));
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		await t.deps.db
+			.update(ssoProviders)
+			.set({ enabled: false })
+			.where(eq(ssoProviders.id, t.providerId));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email),
+		);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.headers.get("location")).toBe("/login?sso_error=sso_failed");
 		expect(sessionCookieOf(res)).toBe("");
 	});
@@ -400,9 +530,16 @@ describe("sso callback", () => {
 			email: newEmail,
 			email_verified: true,
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
-		const [user] = await t.deps.db.select().from(users).where(eq(users.username, username));
+		const [user] = await t.deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, username));
 		expect(user?.ssoEmail).toBe(newEmail);
 	});
 
@@ -413,15 +550,23 @@ describe("sso callback", () => {
 		const s2 = await startFlow(t, undefined, "203.0.113.12");
 		const n1 = nonceOf(s1.location);
 		const n2 = nonceOf(s2.location);
-		const tok1 = await t.fake.signIdToken(validClaims(t.fake.issuer, n1, email, "sub-race"));
-		const tok2 = await t.fake.signIdToken(validClaims(t.fake.issuer, n2, email, "sub-race"));
+		const tok1 = await t.fake.signIdToken(
+			validClaims(t.fake.issuer, n1, email, "sub-race"),
+		);
+		const tok2 = await t.fake.signIdToken(
+			validClaims(t.fake.issuer, n2, email, "sub-race"),
+		);
 		t.fake.setTokenResponse(
 			new Response(JSON.stringify({ id_token: tok1 }), {
 				status: 200,
 				headers: { "content-type": "application/json" },
 			}),
 		);
-		const r1 = await callbackRequest(t, `?code=c1&state=${stateOf(s1.location)}`, s1.flowCookie);
+		const r1 = await callbackRequest(
+			t,
+			`?code=c1&state=${stateOf(s1.location)}`,
+			s1.flowCookie,
+		);
 		expect(r1.status).toBe(302);
 		t.fake.setTokenResponse(
 			new Response(JSON.stringify({ id_token: tok2 }), {
@@ -429,9 +574,16 @@ describe("sso callback", () => {
 				headers: { "content-type": "application/json" },
 			}),
 		);
-		const r2 = await callbackRequest(t, `?code=c2&state=${stateOf(s2.location)}`, s2.flowCookie);
+		const r2 = await callbackRequest(
+			t,
+			`?code=c2&state=${stateOf(s2.location)}`,
+			s2.flowCookie,
+		);
 		expect([302, 302]).toContain(r2.status);
-		const rows = await t.deps.db.select().from(users).where(eq(users.username, email));
+		const rows = await t.deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, email));
 		expect(rows).toHaveLength(1);
 		const audits = await t.deps.db
 			.select()
@@ -448,8 +600,16 @@ describe("sso callback", () => {
 		const deps = testDeps({ fetch: throwing, env: t.deps.env, now: () => NOW });
 		const app = createApp({ createDeps: () => deps });
 		const tt: Fixture = { fake: t.fake, deps, app, providerId: t.providerId };
-		const started = await startFlow({ ...tt, deps, app, fake: t.fake, providerId: t.providerId });
-		expect(started.res.headers.get("location")).toBe("/login?sso_error=sso_unavailable");
+		const started = await startFlow({
+			...tt,
+			deps,
+			app,
+			fake: t.fake,
+			providerId: t.providerId,
+		});
+		expect(started.res.headers.get("location")).toBe(
+			"/login?sso_error=sso_unavailable",
+		);
 	});
 
 	it("maps a 400 invalid_grant token error to failed", async () => {
@@ -463,7 +623,11 @@ describe("sso callback", () => {
 				headers: { "content-type": "application/json" },
 			}),
 		);
-		const res = await callbackRequest(t, `?code=bad&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			t,
+			`?code=bad&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.headers.get("location")).toBe("/login?sso_error=sso_failed");
 	});
 
@@ -476,7 +640,9 @@ describe("sso callback", () => {
 		});
 		limited.env = {
 			...limited.env,
-			LOGIN_LIMITER: { limit: async () => ({ success: false }) } as unknown as RateLimit,
+			LOGIN_LIMITER: {
+				limit: async () => ({ success: false }),
+			} as unknown as RateLimit,
 		};
 		const app = createApp({ createDeps: () => limited });
 		const res = await app.request(
@@ -487,7 +653,11 @@ describe("sso callback", () => {
 		expect(res.headers.get("location")).toBe("/login?sso_error=sso_failed");
 
 		const started = await startFlow(t);
-		const bad = await callbackRequest(t, "?code=c&state=wrong", started.flowCookie);
+		const bad = await callbackRequest(
+			t,
+			"?code=c&state=wrong",
+			started.flowCookie,
+		);
 		expect(bad.headers.get("location")).toBe("/login?sso_error=sso_failed");
 	});
 
@@ -496,8 +666,15 @@ describe("sso callback", () => {
 		const t = await setupProvider({ allow: [email] });
 		const started = await startFlow(t, "https://evil.com");
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email),
+		);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.headers.get("location")).toBe("/");
 	});
 
@@ -522,8 +699,6 @@ describe("sso callback", () => {
 		);
 		expect(res.status).toBe(204);
 	});
-
-
 });
 
 describe("sso edge cases for coverage", () => {
@@ -536,7 +711,11 @@ describe("sso edge cases for coverage", () => {
 	it("fails callback with error param and missing code", async () => {
 		const t = await setupProvider({ allow: [] });
 		const started = await startFlow(t);
-		const bad1 = await callbackRequest(t, "?error=access_denied&state=x", started.flowCookie);
+		const bad1 = await callbackRequest(
+			t,
+			"?error=access_denied&state=x",
+			started.flowCookie,
+		);
 		expect(bad1.headers.get("location")).toBe("/login?sso_error=sso_failed");
 		const bad2 = await callbackRequest(t, "?code=c", started.flowCookie);
 		expect(bad2.headers.get("location")).toBe("/login?sso_error=sso_failed");
@@ -546,13 +725,23 @@ describe("sso edge cases for coverage", () => {
 		const t = await setupProvider({ allow: ["a@x.io"] });
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		const { resetOidcCacheForTests } = await import("../../../src/admin/auth/oidc");
+		const { resetOidcCacheForTests } = await import(
+			"../../../src/admin/auth/oidc"
+		);
 		resetOidcCacheForTests();
-		const broken: typeof fetch = (async () => { throw new TypeError("down"); }) as typeof fetch;
+		const broken: typeof fetch = (async () => {
+			throw new TypeError("down");
+		}) as typeof fetch;
 		const deps = testDeps({ fetch: broken, env: t.deps.env, now: () => NOW });
 		const app = createApp({ createDeps: () => deps });
-		const res = await app.request(`${ORIGIN}/api/admin/v1/auth/sso/callback?code=c&state=${state}`, { method: "GET", headers: { cookie: started.flowCookie } }, deps.env);
-		expect(res.headers.get("location")).toBe("/login?sso_error=sso_unavailable");
+		const res = await app.request(
+			`${ORIGIN}/api/admin/v1/auth/sso/callback?code=c&state=${state}`,
+			{ method: "GET", headers: { cookie: started.flowCookie } },
+			deps.env,
+		);
+		expect(res.headers.get("location")).toBe(
+			"/login?sso_error=sso_unavailable",
+		);
 	});
 
 	it("maps token 500 to unavailable", async () => {
@@ -561,8 +750,14 @@ describe("sso edge cases for coverage", () => {
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
 		t.fake.setTokenResponse(new Response("boom", { status: 500 }));
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
-		expect(res.headers.get("location")).toBe("/login?sso_error=sso_unavailable");
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
+		expect(res.headers.get("location")).toBe(
+			"/login?sso_error=sso_unavailable",
+		);
 	});
 
 	it("fails a bound sign-in when the allowlist vanishes", async () => {
@@ -580,11 +775,18 @@ describe("sso edge cases for coverage", () => {
 		});
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"),
+		);
 		await beforeNextBatch(t.deps, async () => {
 			await t.deps.db.delete(ssoAllowedEmails);
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.headers.get("location")).toBe("/login?sso_error=sso_failed");
 	});
 
@@ -600,11 +802,26 @@ describe("sso edge cases for coverage", () => {
 		});
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-new"));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-new"),
+		);
 		await beforeNextBatch(t.deps, async () => {
-			await t.deps.db.update(users).set({ ssoProviderId: t.providerId, ssoSubject: "sub-new", ssoEmail: email, updatedAt: NOW }).where(eq(users.username, email));
+			await t.deps.db
+				.update(users)
+				.set({
+					ssoProviderId: t.providerId,
+					ssoSubject: "sub-new",
+					ssoEmail: email,
+					updatedAt: NOW,
+				})
+				.where(eq(users.username, email));
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
 	});
 
@@ -620,12 +837,29 @@ describe("sso edge cases for coverage", () => {
 		});
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-new"));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-new"),
+		);
 		await beforeNextBatch(t.deps, async () => {
-			await t.deps.db.update(users).set({ ssoProviderId: t.providerId, ssoSubject: "sub-other", ssoEmail: email, updatedAt: NOW }).where(eq(users.username, email));
+			await t.deps.db
+				.update(users)
+				.set({
+					ssoProviderId: t.providerId,
+					ssoSubject: "sub-other",
+					ssoEmail: email,
+					updatedAt: NOW,
+				})
+				.where(eq(users.username, email));
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
-		expect(res.headers.get("location")).toBe("/login?sso_error=sso_identity_conflict");
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
+		expect(res.headers.get("location")).toBe(
+			"/login?sso_error=sso_identity_conflict",
+		);
 	});
 
 	it("links after a concurrent password user appears", async () => {
@@ -633,7 +867,10 @@ describe("sso edge cases for coverage", () => {
 		const t = await setupProvider({ allow: [email] });
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"),
+		);
 		await beforeNextBatch(t.deps, async () => {
 			await t.deps.db.insert(users).values({
 				username: email,
@@ -643,7 +880,11 @@ describe("sso edge cases for coverage", () => {
 				updatedAt: NOW,
 			});
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
 	});
 
@@ -652,7 +893,10 @@ describe("sso edge cases for coverage", () => {
 		const t = await setupProvider({ allow: [email] });
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"),
+		);
 		await beforeNextBatch(t.deps, async () => {
 			await t.deps.db.insert(users).values({
 				username: email,
@@ -665,8 +909,14 @@ describe("sso edge cases for coverage", () => {
 				updatedAt: NOW,
 			});
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
-		expect(res.headers.get("location")).toBe("/login?sso_error=sso_identity_conflict");
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
+		expect(res.headers.get("location")).toBe(
+			"/login?sso_error=sso_identity_conflict",
+		);
 	});
 	it("fails a bound email-change when the new allowlist vanishes", async () => {
 		const oldEmail = `oldv-${crypto.randomUUID().slice(0, 8)}@x.io`;
@@ -698,7 +948,11 @@ describe("sso edge cases for coverage", () => {
 		await beforeNextBatch(t.deps, async () => {
 			await t.deps.db.delete(ssoAllowedEmails);
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.headers.get("location")).toBe("/login?sso_error=sso_failed");
 	});
 
@@ -707,7 +961,10 @@ describe("sso edge cases for coverage", () => {
 		const t = await setupProvider({ allow: [email] });
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"),
+		);
 		await beforeNextBatch(t.deps, async () => {
 			await t.deps.db.insert(users).values({
 				username: email,
@@ -720,7 +977,11 @@ describe("sso edge cases for coverage", () => {
 				updatedAt: NOW,
 			});
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
 		expect(res.status).toBe(302);
 	});
 
@@ -729,7 +990,10 @@ describe("sso edge cases for coverage", () => {
 		const t = await setupProvider({ allow: [email] });
 		const started = await startFlow(t);
 		const state = stateOf(started.location);
-		await signFor(t, validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"));
+		await signFor(
+			t,
+			validClaims(t.fake.issuer, nonceOf(started.location), email, "sub-1"),
+		);
 		await beforeNextBatch(t.deps, async () => {
 			await t.deps.db.insert(users).values({
 				username: email,
@@ -739,10 +1003,24 @@ describe("sso edge cases for coverage", () => {
 				updatedAt: NOW,
 			});
 			await beforeNextBatch(t.deps, async () => {
-				await t.deps.db.update(users).set({ ssoProviderId: t.providerId, ssoSubject: "sub-other", ssoEmail: email, updatedAt: NOW }).where(eq(users.username, email));
+				await t.deps.db
+					.update(users)
+					.set({
+						ssoProviderId: t.providerId,
+						ssoSubject: "sub-other",
+						ssoEmail: email,
+						updatedAt: NOW,
+					})
+					.where(eq(users.username, email));
 			});
 		});
-		const res = await callbackRequest(t, `?code=c&state=${state}`, started.flowCookie);
-		expect(res.headers.get("location")).toBe("/login?sso_error=sso_identity_conflict");
+		const res = await callbackRequest(
+			t,
+			`?code=c&state=${state}`,
+			started.flowCookie,
+		);
+		expect(res.headers.get("location")).toBe(
+			"/login?sso_error=sso_identity_conflict",
+		);
 	});
 });

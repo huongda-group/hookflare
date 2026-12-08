@@ -146,7 +146,11 @@ describe("sso flow cookie", () => {
 			next: "/events?x=1",
 			exp: NOW + SSO_FLOW_TTL_MS,
 		};
-		const sealed = await encryptSecret(t.env, JSON.stringify(legacy), "sso.flow");
+		const sealed = await encryptSecret(
+			t.env,
+			JSON.stringify(legacy),
+			"sso.flow",
+		);
 		const res = await t.request("https://hooks.example.com/read", {
 			headers: { cookie: `${SSO_COOKIE}=${sealed}` },
 		});

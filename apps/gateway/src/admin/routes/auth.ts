@@ -8,7 +8,6 @@ import type { AppBindings } from "../../app";
 import { auditInsertIfChanged } from "../../core/audit";
 import { readCappedBody } from "../../core/body";
 import { setupDoneSql } from "../../core/db/credential";
-import { listEnabledProviderOptions } from "../../core/db/sso-providers";
 import { sessions, users } from "../../core/db/schema";
 import {
 	deleteSessionStmt,
@@ -16,6 +15,7 @@ import {
 	SESSION_ABSOLUTE_MS,
 	SESSION_IDLE_MS,
 } from "../../core/db/sessions";
+import { listEnabledProviderOptions } from "../../core/db/sso-providers";
 import { getUser } from "../../core/db/users";
 import type { Db } from "../../deps";
 import { hashPassword, verifyPassword } from "../auth/password";

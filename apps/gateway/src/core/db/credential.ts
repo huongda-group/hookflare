@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
 import { apiTokens, sessions, settings } from "./schema";
 
@@ -34,9 +34,11 @@ export function revokeUsersAccessStmts(
 	a: { usersWhere: SQL; now: number },
 ) {
 	return [
-		db.delete(sessions).where(
-			sql`${sessions.username} IN (SELECT username FROM users WHERE ${a.usersWhere})`,
-		),
+		db
+			.delete(sessions)
+			.where(
+				sql`${sessions.username} IN (SELECT username FROM users WHERE ${a.usersWhere})`,
+			),
 		db
 			.update(apiTokens)
 			.set({ revokedAt: a.now })

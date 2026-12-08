@@ -226,9 +226,13 @@ describe("findSessionActor sso", () => {
 		const deps = clock();
 		const username = `${uid()}@x.io`;
 		const idHash = uid("h");
-		const { ssoProviders, ssoAllowedEmails } = await import("../../../src/core/db/schema");
+		const { ssoProviders, ssoAllowedEmails } = await import(
+			"../../../src/core/db/schema"
+		);
 		const { newId } = await import("../../../src/core/ids");
-		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
 		const pid = newId("ssp", T0);
 		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
 		await deps.db.insert(ssoProviders).values({
@@ -243,7 +247,9 @@ describe("findSessionActor sso", () => {
 			updatedAt: T0,
 		});
 		const email = "sso-only@x.io";
-		await deps.db.insert(ssoAllowedEmails).values({ providerId: pid, email, createdAt: T0 });
+		await deps.db
+			.insert(ssoAllowedEmails)
+			.values({ providerId: pid, email, createdAt: T0 });
 		await seedUser(deps, username, {
 			passwordHash: null,
 			ssoProviderId: pid,

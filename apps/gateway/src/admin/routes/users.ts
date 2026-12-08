@@ -15,13 +15,13 @@ import {
 	revokeUserApiTokensStmt,
 } from "../../core/db/api-tokens";
 import {
-	isLastAdminGuardViolation,
-	isUniqueViolation,
-} from "../../core/db/errors";
-import {
 	lastAdminGuardStmt,
 	revokeUsersAccessStmts,
 } from "../../core/db/credential";
+import {
+	isLastAdminGuardViolation,
+	isUniqueViolation,
+} from "../../core/db/errors";
 import type { UserRow } from "../../core/db/schema";
 import { ssoProviders, users } from "../../core/db/schema";
 import { deleteUserSessionsStmt } from "../../core/db/sessions";
@@ -43,15 +43,21 @@ function toUser(r: UserRow, providerNames: ReadonlyMap<string, string>): User {
 			r.ssoSubject !== null && r.ssoProviderId !== null && r.ssoEmail !== null
 				? {
 						provider_id: r.ssoProviderId,
-						provider_name: providerNames.get(r.ssoProviderId) ?? r.ssoProviderId,
+						provider_name:
+							providerNames.get(r.ssoProviderId) ?? r.ssoProviderId,
 						email: r.ssoEmail,
 					}
 				: null,
 	};
 }
 
-async function providerNameMap(db: Parameters<typeof listUsers>[0]): Promise<Map<string, string>> {
-	const rows = await db.select({ id: ssoProviders.id, name: ssoProviders.name }).from(ssoProviders).all();
+async function providerNameMap(
+	db: Parameters<typeof listUsers>[0],
+): Promise<Map<string, string>> {
+	const rows = await db
+		.select({ id: ssoProviders.id, name: ssoProviders.name })
+		.from(ssoProviders)
+		.all();
 	return new Map(rows.map((r) => [r.id, r.name]));
 }
 
@@ -137,7 +143,12 @@ export function userRoutes() {
 			return c.json(toUser(existing, names));
 		}
 		const ts = now();
-		const action = disabled === true ? "user.disabled" : disabled === false ? "user.enabled" : "user.role_changed";
+		const action =
+			disabled === true
+				? "user.disabled"
+				: disabled === false
+					? "user.enabled"
+					: "user.role_changed";
 		const set = {
 			...(role !== undefined ? { role } : {}),
 			...(disabled !== undefined ? { disabledAt: disabled ? ts : null } : {}),
@@ -152,13 +163,14 @@ export function userRoutes() {
 			resourceId: username,
 			reason,
 			diff: {
-				...(role !== undefined ? { role: { from: existing.role, to: role } } : {}),
+				...(role !== undefined
+					? { role: { from: existing.role, to: role } }
+					: {}),
 				...(disabled !== undefined ? { disabled } : {}),
 			},
 			at: ts,
 		});
-		let rows: UserRow[];
-		[rows] = await db.batch([
+		const [rows] = await db.batch([
 			update,
 			audit,
 			...(disabled === true
@@ -199,10 +211,16 @@ export function userRoutes() {
 				}),
 				db
 					.update(users)
-					.set({ ssoProviderId: null, ssoSubject: null, ssoEmail: null, updatedAt: at })
+					.set({
+						ssoProviderId: null,
+						ssoSubject: null,
+						ssoEmail: null,
+						updatedAt: at,
+					})
 					.where(eq(users.username, username)),
 				auditInsertIfChanged(db, {
-					actor: c.var.actor!.username,
+					actor:
+						c.var.actor?.username ?? /* istanbul ignore next -- @preserve */ "",
 					action: "user.sso_unlinked",
 					resourceType: "user",
 					resourceId: username,
@@ -214,12 +232,23 @@ export function userRoutes() {
 			void revoked;
 			void cleared;
 		} catch (err) {
-			if (isLastAdminGuardViolation(err)) return c.json({ error: "last_admin" }, 409);
+			if (isLastAdminGuardViolation(err))
+				return c.json({ error: "last_admin" }, 409);
 			throw err;
 		}
-		const after = (await getUser(db, username))!;
 		const names = await providerNameMap(db);
-		return c.json(toUser({ ...after, ssoProviderId: null, ssoSubject: null, ssoEmail: null }, names));
+		return c.json(
+			toUser(
+				{
+					...existing,
+					ssoProviderId: null,
+					ssoSubject: null,
+					ssoEmail: null,
+					updatedAt: at,
+				},
+				names,
+			),
+		);
 	});
 
 	routes.post("/:username/password", guard, async (c) => {

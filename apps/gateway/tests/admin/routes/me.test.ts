@@ -68,7 +68,9 @@ describe("GET /me", () => {
 		});
 		const { ssoProviders } = await import("../../../src/core/db/schema");
 		const { newId } = await import("../../../src/core/ids");
-		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
 		const { ssoAllowedEmails } = await import("../../../src/core/db/schema");
 		const pid = newId("ssp", deps.now());
 		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
@@ -83,7 +85,9 @@ describe("GET /me", () => {
 			createdAt: deps.now(),
 			updatedAt: deps.now(),
 		});
-		await deps.db.insert(ssoAllowedEmails).values({ providerId: pid, email: "a@x.io", createdAt: deps.now() });
+		await deps.db
+			.insert(ssoAllowedEmails)
+			.values({ providerId: pid, email: "a@x.io", createdAt: deps.now() });
 		const username = uniqueUsername("sso");
 		await deps.db.insert(users).values({
 			username,

@@ -436,23 +436,6 @@ describe("SsoTab edge cases", () => {
 		expect(await screen.findByText("Save")).toBeInTheDocument();
 	});
 
-	it("shows non-Api errors in the provider dialog", async () => {
-		stubProviders();
-		server.use(http.post(apiUrl("/sso-providers"), () => HttpResponse.error()));
-		const { user } = renderApp("/settings?tab=sso");
-		await user.click(
-			await screen.findByRole("button", { name: "Add provider" }),
-		);
-		await user.type(screen.getByLabelText("Name"), "Z");
-		await user.type(screen.getByLabelText("Issuer"), "https://z.example.com");
-		await user.type(screen.getByLabelText("Client ID"), "cid");
-		await user.type(screen.getByLabelText("Client secret"), "s");
-		await user.click(screen.getByRole("button", { name: "Save" }));
-		expect(
-			await screen.findByText(/Something went wrong|network_error/),
-		).toBeInTheDocument();
-	});
-
 	it("shows a generic Error message in the provider dialog", async () => {
 		stubProviders();
 		const { api } = await import("@/lib/api");

@@ -115,11 +115,17 @@ describe("GET /auth/state", () => {
 
 	it("lists only enabled providers sorted by name", async () => {
 		const deps = testDeps();
-		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
 		const { ssoProviders } = await import("../../../src/core/db/schema");
 		const { newId } = await import("../../../src/core/ids");
 		const now = deps.now();
-		for (const [name, enabled] of [["Zulu", true], ["Alpha", true], ["Middle", false]] as const) {
+		for (const [name, enabled] of [
+			["Zulu", true],
+			["Alpha", true],
+			["Middle", false],
+		] as const) {
 			const id = newId("ssp", now);
 			const sealed = await sealClientSecret(deps.env, id, "s3cr3t");
 			await deps.db.insert(ssoProviders).values({
@@ -135,7 +141,9 @@ describe("GET /auth/state", () => {
 			});
 		}
 		const res = await request(deps, "GET", "/auth/state");
-		const body = await res.json() as { sso_providers: { id: string; name: string }[] };
+		const body = (await res.json()) as {
+			sso_providers: { id: string; name: string }[];
+		};
 		expect(body.sso_providers.map((p) => p.name)).toEqual(["Alpha", "Zulu"]);
 	});
 
@@ -143,7 +151,9 @@ describe("GET /auth/state", () => {
 		const deps = testDeps();
 		const { ssoProviders } = await import("../../../src/core/db/schema");
 		const { newId } = await import("../../../src/core/ids");
-		const { sealClientSecret } = await import("../../../src/core/sso-providers");
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
 		const now = deps.now();
 		const pid = newId("ssp", now);
 		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
@@ -167,7 +177,9 @@ describe("GET /auth/state", () => {
 			ssoEmail: "bound@x.io",
 		});
 		const res = await request(deps, "GET", "/auth/state");
-		expect((await res.json() as { setup_required: boolean }).setup_required).toBe(false);
+		expect(
+			((await res.json()) as { setup_required: boolean }).setup_required,
+		).toBe(false);
 	});
 
 	it("lets password setup succeed on a fresh DB", async () => {
@@ -180,22 +192,20 @@ describe("GET /auth/state", () => {
 
 	it("exposes the Turnstile site key in state when on", async () => {
 		const deps = testDeps({
-			env: testEnv({ TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" }),
+			env: testEnv({
+				TURNSTILE_SITE_KEY: "site",
+				TURNSTILE_SECRET_KEY: "secret",
+			}),
 		});
 		const res = await request(deps, "GET", "/auth/state");
-		expect((await res.json() as { turnstile_site_key: string | null }).turnstile_site_key).toBe("site");
+		expect(
+			((await res.json()) as { turnstile_site_key: string | null })
+				.turnstile_site_key,
+		).toBe("site");
 	});
 });
 
 describe("POST /auth/setup", () => {
-
-
-
-
-
-
-
-
 	it("rejects an unknown field with 400", async () => {
 		const deps = testDeps();
 		const res = await request(deps, "POST", "/auth/setup", {

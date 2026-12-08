@@ -238,8 +238,6 @@ describe("SetupPage", () => {
 		await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
 	});
 
-
-
 	it("navigates home after a successful setup", async () => {
 		let open = true;
 		server.use(

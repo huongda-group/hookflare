@@ -1,9 +1,9 @@
-import type { AppEnv } from "../env";
-import type { Db } from "../deps";
-import { decryptSecret, encryptSecret, secretFingerprint } from "./crypto";
-import type { OidcClientConfig } from "../admin/auth/oidc-config";
-import { ssoProviders } from "./db/schema";
 import { eq } from "drizzle-orm";
+import type { OidcClientConfig } from "../admin/auth/oidc-config";
+import type { Db } from "../deps";
+import type { AppEnv } from "../env";
+import { decryptSecret, encryptSecret, secretFingerprint } from "./crypto";
+import { ssoProviders } from "./db/schema";
 
 function providerAad(providerId: string): string {
 	return `sso_provider:${providerId}`;

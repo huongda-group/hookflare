@@ -9,28 +9,28 @@ import {
 } from "@hookflare/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import {
-	isLastAdminGuardViolation,
-	isUniqueViolation,
-} from "../../core/db/errors";
+import { secretFingerprint } from "../../core/crypto";
 import {
 	lastAdminGuardStmt,
 	revokeUsersAccessStmts,
 } from "../../core/db/credential";
 import {
+	isLastAdminGuardViolation,
+	isUniqueViolation,
+} from "../../core/db/errors";
+import {
+	type SsoProviderRow,
+	ssoAllowedEmails,
+	ssoProviders,
+	users,
+} from "../../core/db/schema";
+import {
 	getSsoProvider,
 	listAllowedEmails,
 	listSsoProviders,
 } from "../../core/db/sso-providers";
-import {
-	ssoAllowedEmails,
-	ssoProviders,
-	type SsoProviderRow,
-	users,
-} from "../../core/db/schema";
 import { newId } from "../../core/ids";
 import { sealClientSecret } from "../../core/sso-providers";
-import { secretFingerprint } from "../../core/crypto";
 import { requirePermission } from "../auth/permission";
 import { auditStmt, readJson, readOptionalJson } from "../http";
 
@@ -112,7 +112,8 @@ export function ssoProviderRoutes() {
 				}),
 			]);
 		} catch (err) {
-			if (isUniqueViolation(err)) return c.json({ error: "sso_provider_exists" }, 409);
+			if (isUniqueViolation(err))
+				return c.json({ error: "sso_provider_exists" }, 409);
 			throw err;
 		}
 		return c.json(
@@ -160,7 +161,10 @@ export function ssoProviderRoutes() {
 				const sealed = await sealClientSecret(env, id, v.client_secret);
 				clientSecretEnc = sealed.clientSecretEnc;
 				clientSecretFingerprint = sealed.clientSecretFingerprint;
-				diff.fingerprint = { from: before.clientSecretFingerprint, to: sealed.clientSecretFingerprint };
+				diff.fingerprint = {
+					from: before.clientSecretFingerprint,
+					to: sealed.clientSecretFingerprint,
+				};
 			}
 		}
 		const enabling = v.enabled !== undefined && v.enabled !== before.enabled;
@@ -217,14 +221,20 @@ export function ssoProviderRoutes() {
 				]);
 			}
 		} catch (err) {
-			if (isUniqueViolation(err)) return c.json({ error: "sso_provider_exists" }, 409);
-			if (isLastAdminGuardViolation(err)) return c.json({ error: "last_admin" }, 409);
+			if (isUniqueViolation(err))
+				return c.json({ error: "sso_provider_exists" }, 409);
+			if (isLastAdminGuardViolation(err))
+				return c.json({ error: "last_admin" }, 409);
 			throw err;
 		}
 		const counts = await countsFor(db, id);
 		const fresh = (await getSsoProvider(db, id))!;
 		return c.json(
-			toSsoProvider({ ...fresh, allowedEmailCount: counts.allowed, boundUserCount: counts.bound }),
+			toSsoProvider({
+				...fresh,
+				allowedEmailCount: counts.allowed,
+				boundUserCount: counts.bound,
+			}),
 		);
 	});
 
@@ -249,7 +259,12 @@ export function ssoProviderRoutes() {
 				}),
 				db
 					.update(users)
-					.set({ ssoProviderId: null, ssoSubject: null, ssoEmail: null, updatedAt: at })
+					.set({
+						ssoProviderId: null,
+						ssoSubject: null,
+						ssoEmail: null,
+						updatedAt: at,
+					})
 					.where(eq(users.ssoProviderId, id)),
 				db.delete(ssoAllowedEmails).where(eq(ssoAllowedEmails.providerId, id)),
 				db.delete(ssoProviders).where(eq(ssoProviders.id, id)),
@@ -258,12 +273,17 @@ export function ssoProviderRoutes() {
 					resourceType: "sso_provider",
 					resourceId: id,
 					reason: reasonBody.value.reason,
-					diff: { name: before.name, issuer: before.issuer, unbound_users: bound.length },
+					diff: {
+						name: before.name,
+						issuer: before.issuer,
+						unbound_users: bound.length,
+					},
 				}),
 				lastAdminGuardStmt(db),
 			]);
 		} catch (err) {
-			if (isLastAdminGuardViolation(err)) return c.json({ error: "last_admin" }, 409);
+			if (isLastAdminGuardViolation(err))
+				return c.json({ error: "last_admin" }, 409);
 			throw err;
 		}
 		return c.body(null, 204);
@@ -332,13 +352,13 @@ export function ssoProviderRoutes() {
 				lastAdminGuardStmt(db),
 			]);
 		} catch (err) {
-			if (isLastAdminGuardViolation(err)) return c.json({ error: "last_admin" }, 409);
+			if (isLastAdminGuardViolation(err))
+				return c.json({ error: "last_admin" }, 409);
 			throw err;
 		}
 		const fresh = await listAllowedEmails(db, id);
 		return c.json({ emails: fresh } satisfies SsoAllowlist);
 	});
-
 
 	return routes;
 }

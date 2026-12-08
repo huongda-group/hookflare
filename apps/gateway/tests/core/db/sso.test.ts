@@ -1,6 +1,12 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { auditLogs, sessions, users } from "../../../src/core/db/schema";
+import {
+	auditLogs,
+	sessions,
+	ssoAllowedEmails,
+	ssoProviders,
+	users,
+} from "../../../src/core/db/schema";
 import {
 	bindSsoStmt,
 	insertSsoSessionStmt,
@@ -8,7 +14,6 @@ import {
 	refreshSsoEmailStmt,
 	resolveSsoUser,
 } from "../../../src/core/db/sso";
-import { ssoAllowedEmails, ssoProviders } from "../../../src/core/db/schema";
 import { newId } from "../../../src/core/ids";
 import type { Deps } from "../../../src/deps";
 import { testDeps } from "../../helpers/deps";
@@ -27,7 +32,10 @@ function uid(prefix: string): string {
 	return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-async function seedProvider(deps: Deps, overrides: Record<string, unknown> = {}) {
+async function seedProvider(
+	deps: Deps,
+	overrides: Record<string, unknown> = {},
+) {
 	const id = newId("ssp", T0);
 	await deps.db.insert(ssoProviders).values({
 		id,

@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+	ssoAllowedEmails,
+	ssoProviders,
+	users,
+} from "../../../src/core/db/schema";
+import {
 	getSsoProvider,
 	isEmailAllowed,
 	listAllowedEmails,
 	listEnabledProviderOptions,
 	listSsoProviders,
 } from "../../../src/core/db/sso-providers";
-import { ssoAllowedEmails, ssoProviders, users } from "../../../src/core/db/schema";
 import { newId } from "../../../src/core/ids";
 import { testDeps } from "../../helpers/deps";
 
@@ -68,7 +72,9 @@ describe("sso provider queries", () => {
 		});
 
 		expect((await getSsoProvider(deps.db, a))?.name).toBe("B-provider");
-		expect(await getSsoProvider(deps.db, "ssp_00000000000000000000000000")).toBeUndefined();
+		expect(
+			await getSsoProvider(deps.db, "ssp_00000000000000000000000000"),
+		).toBeUndefined();
 
 		expect(await listEnabledProviderOptions(deps.db)).toEqual([
 			{ id: b, name: "A-provider" },

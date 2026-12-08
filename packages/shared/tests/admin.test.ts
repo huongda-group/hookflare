@@ -38,8 +38,8 @@ import {
 	retryDefaultsSchema,
 	rotateDestinationSecretRequest,
 	rotateSourceSecretRequest,
-	setupRequest,
 	SSO_ALLOWLIST_MAX,
+	setupRequest,
 	statsQuery,
 	storageSettingsSchema,
 	username,
@@ -743,6 +743,9 @@ describe("sso providers", () => {
 			}).success,
 		).toBe(true);
 		expect(isAllowedOidcUrl("https://idp.example.com")).toBe(true);
+		expect(isAllowedOidcUrl("not a url")).toBe(false);
+		expect(isAllowedOidcUrl("http://example.com")).toBe(false);
+		expect(isAllowedOidcUrl("ftp://x")).toBe(false);
 	});
 
 	it("requires at least one field on patch and caps the allowlist", () => {
