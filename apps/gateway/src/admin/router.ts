@@ -16,6 +16,7 @@ import { overviewRoutes } from "./routes/overview";
 import { projectRoutes } from "./routes/projects";
 import { settingsRoutes } from "./routes/settings";
 import { sourceRoutes } from "./routes/sources";
+import { ssoProviderRoutes } from "./routes/sso-providers";
 import { userRoutes } from "./routes/users";
 
 export const ADMIN_API_PREFIX = "/api/admin/v1";
@@ -48,6 +49,7 @@ export function adminRoutes() {
 	routes.route("/alerts", alertRoutes());
 	routes.route("/alert-channels", alertChannelRoutes());
 	routes.route("/users", userRoutes());
+	routes.route("/sso-providers", ssoProviderRoutes());
 	routes.route("/audit-logs", auditLogRoutes());
 	routes.route("/archives", archiveRoutes());
 	routes.route("/backups", backupRoutes());
