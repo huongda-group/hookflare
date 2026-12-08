@@ -173,7 +173,7 @@ Start with `/healthz`, the latest deploy record, and `pnpm exec wrangler tail --
 
 ### Account lockout
 
-If any admin session/token works, reset the target password or correct their role, disabled state, or SSO access in Settings → Users. Admin password changes and SSO access changes revoke that user's sessions and API tokens; reissue automation credentials deliberately. Changing or removing SSO access unbinds the old identity, and only enabled admins with a password or a bound SSO identity count toward the last-admin rule, so the dashboard refuses a change that would leave no sign-in-capable admin.
+If any admin session/token works, reset the target password or correct their role or disabled state in Settings → Users, and fix SSO providers and their email allowlists in Settings → SSO. Admin password resets, removing an address from an allowlist, disabling or deleting a provider, and Unlink SSO in Settings → Users revoke the affected users' sessions and API tokens; reissue automation credentials deliberately. Unlinking or deleting a provider unbinds the old identity, and only enabled admins with a password or live SSO access count toward the last-admin rule, so the dashboard refuses a change that would leave no admin able to sign in.
 
 If the provider is temporarily down, password users keep working and SSO users wait; do not reconfigure anything.
 

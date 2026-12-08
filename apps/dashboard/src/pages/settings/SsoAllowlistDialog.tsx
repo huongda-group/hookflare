@@ -12,6 +12,7 @@ import {
 	usePutSsoAllowlist,
 	useSsoAllowlist,
 } from "@/lib/queries/sso-providers";
+import { ssoErrorText } from "./ssoErrorText";
 
 export function SsoAllowlistDialog({
 	providerId,
@@ -29,6 +30,7 @@ export function SsoAllowlistDialog({
 	const saved = (allowlist.data?.emails ?? []).join("\n");
 	const [text, setText] = useState<string | null>(null);
 	const [serverInvalid, setServerInvalid] = useState<string[]>([]);
+	const [backendError, setBackendError] = useState<string | null>(null);
 	const value = text ?? saved;
 	const lines = value.split("\n");
 	const { emails, invalid } = normalizeAllowlist(lines);
@@ -41,6 +43,7 @@ export function SsoAllowlistDialog({
 
 	async function save() {
 		setServerInvalid([]);
+		setBackendError(null);
 		try {
 			await put.mutateAsync({ emails });
 			onSaved();
@@ -48,6 +51,10 @@ export function SsoAllowlistDialog({
 			const body = (err as { body?: { invalid?: string[] } }).body;
 			if (Array.isArray(body?.invalid)) {
 				setServerInvalid(body.invalid as string[]);
+			} else {
+				setBackendError(
+					ssoErrorText(err, "Could not save the allowlist. Try again."),
+				);
 			}
 		}
 	}
@@ -77,6 +84,9 @@ export function SsoAllowlistDialog({
 								<li key={e}>Invalid: {e}</li>
 							))}
 						</ul>
+					) : null}
+					{backendError ? (
+						<p className="text-sm text-failure">{backendError}</p>
 					) : null}
 				</div>
 				<DialogFooter>

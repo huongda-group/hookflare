@@ -9,24 +9,11 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ApiError } from "@/lib/api";
 import {
 	useCreateSsoProvider,
 	usePatchSsoProvider,
 } from "@/lib/queries/sso-providers";
-
-function friendlyError(err: unknown): string {
-	if (err instanceof ApiError && err.code === "sso_provider_exists") {
-		return "A provider with this name or issuer already exists.";
-	}
-	if (err instanceof ApiError && err.code === "last_admin") {
-		return "This would leave no admin able to sign in.";
-	}
-	if (err instanceof ApiError) {
-		return err.message;
-	}
-	return String(err);
-}
+import { ssoErrorText } from "./ssoErrorText";
 
 export function SsoProviderDialog({
 	provider,
@@ -72,7 +59,7 @@ export function SsoProviderDialog({
 			}
 			onSaved();
 		} catch (err) {
-			setError(friendlyError(err));
+			setError(ssoErrorText(err, "Could not save the provider. Try again."));
 		}
 	}
 

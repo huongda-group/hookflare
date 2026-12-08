@@ -250,7 +250,10 @@ describe("SsoTab edge cases", () => {
 		await screen.findByText("Acme");
 		const toggles = screen.getAllByRole("switch", { name: "Enabled" });
 		await user.click(toggles[0]);
-		expect(await screen.findByText("internal")).toBeInTheDocument();
+		expect(
+			await screen.findByText("Could not update the provider. Try again."),
+		).toBeInTheDocument();
+		expect(screen.queryByText("internal")).not.toBeInTheDocument();
 	});
 
 	it("retries the list after failure", async () => {
@@ -288,12 +291,12 @@ describe("SsoTab edge cases", () => {
 		);
 	});
 
-	it("deletes a provider successfully", async () => {
+	it("deletes a provider successfully and sends the reason", async () => {
 		stubProviders();
 		const deleted = vi.fn();
 		server.use(
-			http.delete(apiUrl("/sso-providers/ssp_1"), () => {
-				deleted();
+			http.delete(apiUrl("/sso-providers/ssp_1"), async ({ request }) => {
+				deleted(await request.text());
 				return new HttpResponse(null, { status: 204 });
 			}),
 		);
@@ -302,8 +305,15 @@ describe("SsoTab edge cases", () => {
 			(await screen.findAllByRole("button", { name: "Delete" }))[0],
 		);
 		const dialog = await screen.findByRole("dialog");
+		await user.type(
+			within(dialog).getByLabelText("Reason (optional)"),
+			"offboard",
+		);
 		await user.click(within(dialog).getByRole("button", { name: "Delete" }));
 		await waitFor(() => expect(deleted).toHaveBeenCalled());
+		expect(JSON.parse(deleted.mock.calls[0][0])).toEqual({
+			reason: "offboard",
+		});
 	});
 
 	it("shows last_admin in the provider dialog on patch conflict", async () => {
@@ -339,7 +349,10 @@ describe("SsoTab edge cases", () => {
 		await user.type(screen.getByLabelText("Client ID"), "cid");
 		await user.type(screen.getByLabelText("Client secret"), "s");
 		await user.click(screen.getByRole("button", { name: "Save" }));
-		expect(await screen.findByText("boom")).toBeInTheDocument();
+		expect(
+			await screen.findByText("Could not save the provider. Try again."),
+		).toBeInTheDocument();
+		expect(screen.queryByText("boom")).not.toBeInTheDocument();
 	});
 
 	it("shows non-Api errors in the provider dialog", async () => {
@@ -355,8 +368,9 @@ describe("SsoTab edge cases", () => {
 		await user.type(screen.getByLabelText("Client secret"), "s");
 		await user.click(screen.getByRole("button", { name: "Save" }));
 		expect(
-			await screen.findByText(/Something went wrong|network_error/),
+			await screen.findByText("Could not save the provider. Try again."),
 		).toBeInTheDocument();
+		expect(screen.queryByText("network_error")).not.toBeInTheDocument();
 	});
 
 	it("sends client_secret when editing with a new secret", async () => {
@@ -433,7 +447,141 @@ describe("SsoTab edge cases", () => {
 		await user.clear(box);
 		await user.type(box, "a@x.io");
 		await user.click(screen.getByRole("button", { name: "Save" }));
-		expect(await screen.findByText("Save")).toBeInTheDocument();
+		const dialog = await screen.findByRole("dialog");
+		expect(
+			await within(dialog).findByText(
+				"Could not save the allowlist. Try again.",
+			),
+		).toBeInTheDocument();
+		expect(within(dialog).queryByText("internal")).not.toBeInTheDocument();
+		expect(within(dialog).queryByText(/Invalid:/)).not.toBeInTheDocument();
+	});
+
+	it("shows last_admin copy inside the allowlist dialog", async () => {
+		stubProviders();
+		server.use(
+			http.put(apiUrl("/sso-providers/ssp_1/emails"), () =>
+				HttpResponse.json({ error: "last_admin" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Emails" }))[0],
+		);
+		await screen.findByDisplayValue(/a@x\.io/);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(
+			await within(dialog).findByText(
+				"This would leave no admin able to sign in.",
+			),
+		).toBeInTheDocument();
+		expect(within(dialog).queryByText("last_admin")).not.toBeInTheDocument();
+	});
+
+	it("shows conflict copy inside the allowlist dialog", async () => {
+		stubProviders();
+		server.use(
+			http.put(apiUrl("/sso-providers/ssp_1/emails"), () =>
+				HttpResponse.json({ error: "conflict" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Emails" }))[0],
+		);
+		await screen.findByDisplayValue(/a@x\.io/);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(
+			await within(dialog).findByText(
+				"The list changed in the meantime. Reload and try again.",
+			),
+		).toBeInTheDocument();
+	});
+
+	it("clears an allowlist backend error when the dialog is reopened", async () => {
+		stubProviders();
+		server.use(
+			http.put(apiUrl("/sso-providers/ssp_1/emails"), () =>
+				HttpResponse.json({ error: "conflict" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Emails" }))[0],
+		);
+		await screen.findByDisplayValue(/a@x\.io/);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await screen.findByText(
+			"The list changed in the meantime. Reload and try again.",
+		);
+		await user.keyboard("{Escape}");
+		await waitFor(() =>
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+		);
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Emails" }))[0],
+		);
+		await screen.findByDisplayValue(/a@x\.io/);
+		expect(
+			screen.queryByText(
+				"The list changed in the meantime. Reload and try again.",
+			),
+		).not.toBeInTheDocument();
+	});
+
+	it("shows last_admin copy when deleting the provider fails", async () => {
+		stubProviders();
+		server.use(
+			http.delete(apiUrl("/sso-providers/ssp_1"), () =>
+				HttpResponse.json({ error: "last_admin" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Delete" }))[0],
+		);
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+		expect(
+			await within(dialog).findByText(
+				"This would leave no admin able to sign in.",
+			),
+		).toBeInTheDocument();
+		expect(within(dialog).queryByText(/last_admin/)).not.toBeInTheDocument();
+	});
+
+	it("shows generic copy when deleting the provider fails and clears it on reopen", async () => {
+		stubProviders();
+		server.use(
+			http.delete(apiUrl("/sso-providers/ssp_1"), () =>
+				HttpResponse.json({ error: "internal" }, { status: 500 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Delete" }))[0],
+		);
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+		expect(
+			await within(dialog).findByText(
+				"Could not delete the provider. Try again.",
+			),
+		).toBeInTheDocument();
+		expect(within(dialog).queryByText(/internal/)).not.toBeInTheDocument();
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() =>
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+		);
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Delete" }))[0],
+		);
+		await screen.findByRole("dialog");
+		expect(
+			screen.queryByText("Could not delete the provider. Try again."),
+		).not.toBeInTheDocument();
 	});
 
 	it("shows a generic Error message in the provider dialog", async () => {
@@ -452,7 +600,10 @@ describe("SsoTab edge cases", () => {
 			await user.type(screen.getByLabelText("Client ID"), "cid");
 			await user.type(screen.getByLabelText("Client secret"), "s");
 			await user.click(screen.getByRole("button", { name: "Save" }));
-			expect(await screen.findByText("Error: boom-string")).toBeInTheDocument();
+			expect(
+				await screen.findByText("Could not save the provider. Try again."),
+			).toBeInTheDocument();
+			expect(screen.queryByText(/boom-string/)).not.toBeInTheDocument();
 		} finally {
 			spy.mockRestore();
 		}

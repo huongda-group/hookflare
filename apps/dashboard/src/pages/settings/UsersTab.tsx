@@ -28,6 +28,7 @@ import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/forms";
 import { useMe } from "@/lib/permissions";
 import { qk } from "@/lib/queries/keys";
+import { ssoErrorText } from "./ssoErrorText";
 
 type Pending = {
 	username: string;
@@ -48,6 +49,7 @@ export function UsersTab() {
 	const [resetUser, setResetUser] = useState<string | null>(null);
 	const [unlinking, setUnlinking] = useState<string | null>(null);
 	const [unlinkError, setUnlinkError] = useState<string | null>(null);
+	const [unlinkBusy, setUnlinkBusy] = useState(false);
 	const [tokensUser, setTokensUser] = useState<string | null>(null);
 	const tokensButton = (name: string) => (
 		<Button
@@ -87,17 +89,16 @@ export function UsersTab() {
 	};
 	const addReady = !adding && username.trim() !== "" && password !== "";
 	const unlink = async (name: string) => {
+		setUnlinkBusy(true);
 		setUnlinkError(null);
 		try {
 			await api.post(`/users/${encodeURIComponent(name)}/sso/unlink`, {});
 			setUnlinking(null);
 			await refresh();
 		} catch (err) {
-			if (err instanceof ApiError && err.code === "last_admin") {
-				setUnlinkError("This would leave no admin able to sign in.");
-			} else {
-				setUnlinkError(errorText(err));
-			}
+			setUnlinkError(ssoErrorText(err, "Could not unlink SSO. Try again."));
+		} finally {
+			setUnlinkBusy(false);
 		}
 	};
 	return (
@@ -322,6 +323,7 @@ export function UsersTab() {
 								Cancel
 							</Button>
 							<Button
+								disabled={unlinkBusy}
 								onClick={() => {
 									void unlink(unlinking);
 								}}

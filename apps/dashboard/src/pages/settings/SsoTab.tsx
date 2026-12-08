@@ -11,7 +11,6 @@ import {
 	TableHeader,
 	TableRow,
 } from "@/components/ui/table";
-import { ApiError } from "@/lib/api";
 import {
 	useDeleteSsoProvider,
 	usePatchSsoProvider,
@@ -19,6 +18,7 @@ import {
 } from "@/lib/queries/sso-providers";
 import { SsoAllowlistDialog } from "./SsoAllowlistDialog";
 import { SsoProviderDialog } from "./SsoProviderDialog";
+import { ssoErrorText } from "./ssoErrorText";
 
 function EnabledToggle({ id, enabled }: { id: string; enabled: boolean }) {
 	const patch = usePatchSsoProvider(id);
@@ -37,11 +37,12 @@ function EnabledToggle({ id, enabled }: { id: string; enabled: boolean }) {
 						{ enabled: !enabled },
 						{
 							onError: (err) => {
-								if (err instanceof ApiError && err.code === "last_admin") {
-									setError("This would leave no admin able to sign in.");
-								} else {
-									setError((err as Error).message);
-								}
+								setError(
+									ssoErrorText(
+										err,
+										"Could not update the provider. Try again.",
+									),
+								);
 							},
 						},
 					);
@@ -179,9 +180,12 @@ export function SsoTab() {
 					title={`Delete ${deleting.name}?`}
 					description={`${deleting.bound_user_count} bound users lose SSO access and are signed out.`}
 					confirmLabel="Delete"
+					errorMessage={(err) =>
+						ssoErrorText(err, "Could not delete the provider. Try again.")
+					}
 					onOpenChange={() => setDeleting(null)}
-					onConfirm={async () => {
-						await del.mutateAsync({});
+					onConfirm={async (reason) => {
+						await del.mutateAsync(reason ? { reason } : {});
 						setDeleting(null);
 						invalidate();
 					}}

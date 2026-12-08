@@ -682,7 +682,97 @@ describe("Settings › Users SSO bindings", () => {
 			await screen.findByRole("button", { name: "Unlink SSO for err@x.io" }),
 		);
 		await user.click(await screen.findByRole("button", { name: "Unlink" }));
-		expect(await screen.findByText("internal")).toBeInTheDocument();
+		expect(
+			await screen.findByText("Could not unlink SSO. Try again."),
+		).toBeInTheDocument();
+		expect(screen.queryByText("internal")).not.toBeInTheDocument();
+	});
+
+	it("sends one unlink request on double-click", async () => {
+		let calls = 0;
+		server.use(
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({
+					data: [
+						{
+							username: "dbl@x.io",
+							role: "viewer",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: false,
+							sso: {
+								provider_id: "ssp_1",
+								provider_name: "Acme",
+								email: "dbl@x.io",
+							},
+						},
+					],
+					next_cursor: null,
+				}),
+			),
+			http.post(apiUrl("/users/dbl@x.io/sso/unlink"), async () => {
+				calls++;
+				await new Promise((r) => setTimeout(r, 50));
+				return HttpResponse.json({ error: "internal" }, { status: 500 });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Unlink SSO for dbl@x.io" }),
+		);
+		const unlinkButton = await screen.findByRole("button", { name: "Unlink" });
+		await user.dblClick(unlinkButton);
+		expect(unlinkButton).toBeDisabled();
+		await waitFor(() => expect(unlinkButton).toBeEnabled());
+		expect(calls).toBe(1);
+	});
+
+	it("clears the unlink error when the dialog is reopened", async () => {
+		server.use(
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({
+					data: [
+						{
+							username: "re@x.io",
+							role: "admin",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: false,
+							sso: {
+								provider_id: "ssp_1",
+								provider_name: "Acme",
+								email: "re@x.io",
+							},
+						},
+					],
+					next_cursor: null,
+				}),
+			),
+			http.post(apiUrl("/users/re@x.io/sso/unlink"), () =>
+				HttpResponse.json({ error: "last_admin" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Unlink SSO for re@x.io" }),
+		);
+		await user.click(await screen.findByRole("button", { name: "Unlink" }));
+		await screen.findByText("This would leave no admin able to sign in.");
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await waitFor(() =>
+			expect(
+				screen.queryByText(/Unlink SSO for re@x.io\?/),
+			).not.toBeInTheDocument(),
+		);
+		await user.click(
+			await screen.findByRole("button", { name: "Unlink SSO for re@x.io" }),
+		);
+		await screen.findByText(/Unlink SSO for re@x.io\?/);
+		expect(
+			screen.queryByText("This would leave no admin able to sign in."),
+		).not.toBeInTheDocument();
 	});
 
 	it("cancels unlink without calling the API", async () => {
