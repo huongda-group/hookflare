@@ -543,402 +543,219 @@ describe("Settings › Users", () => {
 			).not.toBeInTheDocument(),
 		);
 	});
+});
 
-	it("creates a user with only an SSO email", async () => {
-		const created = vi.fn();
-		usersList();
+describe("Settings › Users SSO bindings", () => {
+	it("requires a password and has no SSO email field", async () => {
 		server.use(
-			http.post(apiUrl("/users"), async ({ request }) => {
-				created(await request.json());
-				return HttpResponse.json({}, { status: 201 });
-			}),
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({ data: [], next_cursor: null }),
+			),
 		);
-		const { user } = renderApp("/settings?tab=users");
-		expect(await screen.findByText("op")).toBeInTheDocument();
-		await user.type(screen.getByLabelText("Username"), "ssoonly");
-		await user.type(screen.getByLabelText("SSO email"), "SSO@X.io");
-		await user.click(screen.getByRole("button", { name: "Add user" }));
-		await waitFor(() =>
-			expect(created).toHaveBeenCalledWith({
-				username: "ssoonly",
-				role: "viewer",
-				sso_email: "sso@x.io",
-			}),
-		);
+		renderApp("/settings?tab=users");
+		expect(await screen.findByLabelText("Username")).toBeInTheDocument();
+		expect(screen.getByLabelText("Password")).toBeInTheDocument();
+		expect(screen.queryByLabelText("SSO email")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add user" })).toBeDisabled();
 	});
 
-	it("blocks the add-user submit when both password and SSO email are empty", async () => {
-		const created = vi.fn();
-		usersList();
-		server.use(
-			http.post(apiUrl("/users"), async ({ request }) => {
-				created(await request.json());
-				return HttpResponse.json({}, { status: 201 });
-			}),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		expect(await screen.findByText("op")).toBeInTheDocument();
-		await user.type(screen.getByLabelText("Username"), "newop");
-		expect(screen.getByRole("button", { name: "Add user" })).toBeDisabled();
-		await user.type(screen.getByLabelText("Password"), "x");
-		await user.clear(screen.getByLabelText("Password"));
-		expect(screen.getByRole("button", { name: "Add user" })).toBeDisabled();
-		expect(created).not.toHaveBeenCalled();
-	});
-
-	it("shows linked and pending SSO badges", async () => {
+	it("shows SSO binding and unlinks with confirmation", async () => {
+		const unlinked = { id: "1" };
 		server.use(
 			http.get(apiUrl("/users"), () =>
 				HttpResponse.json({
 					data: [
 						{
-							...op,
-							username: "linked",
-							sso_email: "linked@x.io",
-							sso_linked: true,
+							username: "bound@x.io",
+							role: "viewer",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: false,
+							sso: {
+								provider_id: "ssp_1",
+								provider_name: "Acme",
+								email: "bound@x.io",
+							},
 						},
 						{
-							...op,
-							username: "pending",
-							sso_email: "pending@x.io",
-							sso_linked: false,
+							username: "plain@x.io",
+							role: "viewer",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: true,
+							sso: null,
 						},
-						{ ...op, username: "plain" },
 					],
 					next_cursor: null,
 				}),
 			),
-		);
-		renderApp("/settings?tab=users");
-		expect(
-			await screen.findByText("SSO · linked@x.io · linked"),
-		).toBeInTheDocument();
-		expect(
-			screen.getByText("SSO · pending@x.io · pending first sign-in"),
-		).toBeInTheDocument();
-		expect(screen.getAllByText(/SSO · /)).toHaveLength(2);
-	});
-
-	it("edits SSO access with a sign-out warning", async () => {
-		const patched = vi.fn();
-		usersList();
-		server.use(
-			http.patch(apiUrl("/users/op"), async ({ request }) => {
-				patched(await request.json());
-				return HttpResponse.json({ ...op, sso_email: "op@x.io" });
+			http.post(apiUrl("/users/bound@x.io/sso/unlink"), () => {
+				Object.assign(unlinked, { called: true });
+				return HttpResponse.json({}, { status: 200 });
 			}),
 		);
 		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
 		expect(
-			await screen.findByRole("heading", { name: "Edit SSO access for op" }),
+			await screen.findByText("SSO · Acme · bound@x.io"),
 		).toBeInTheDocument();
 		expect(
-			screen.getByText(
-				/signs the user out everywhere and revokes their API tokens/,
-			),
-		).toBeInTheDocument();
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
-		await user.click(
-			within(dialog).getByRole("button", { name: "Save SSO access" }),
-		);
-		await waitFor(() =>
-			expect(patched).toHaveBeenCalledWith({ sso_email: "op@x.io" }),
-		);
-		await waitFor(() =>
-			expect(
-				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
-			).not.toBeInTheDocument(),
-		);
-	});
-
-	it("maps sso_email_taken to its message inside the dialog", async () => {
-		usersList();
-		server.use(
-			http.patch(apiUrl("/users/op"), () =>
-				HttpResponse.json({ error: "sso_email_taken" }, { status: 409 }),
-			),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		await user.type(within(dialog).getByLabelText("SSO email"), "taken@x.io");
-		await user.click(
-			within(dialog).getByRole("button", { name: "Save SSO access" }),
-		);
-		expect(
-			await within(dialog).findByText(
-				"Another user already uses this SSO email.",
-			),
-		).toBeInTheDocument();
-		expect(
-			screen.getAllByText("Another user already uses this SSO email."),
-		).toHaveLength(1);
-	});
-
-	it("keeps client and server errors separate in the SSO dialog", async () => {
-		const patched = vi.fn();
-		usersList();
-		server.use(
-			http.patch(apiUrl("/users/op"), async ({ request }) => {
-				patched(await request.json());
-				return HttpResponse.json({ error: "sso_email_taken" }, { status: 409 });
-			}),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		const field = within(dialog).getByLabelText("SSO email");
-		await user.type(field, "not-an-email");
-		await user.click(
-			within(dialog).getByRole("button", { name: "Save SSO access" }),
-		);
-		expect(
-			await within(dialog).findByText("Enter a valid email address."),
-		).toBeInTheDocument();
-		expect(patched).not.toHaveBeenCalled();
-		await user.clear(field);
-		await user.type(field, "taken@x.io");
-		await user.click(
-			within(dialog).getByRole("button", { name: "Save SSO access" }),
-		);
-		expect(
-			await within(dialog).findByText(
-				"Another user already uses this SSO email.",
-			),
-		).toBeInTheDocument();
-		expect(
-			within(dialog).queryByText("Enter a valid email address."),
-		).not.toBeInTheDocument();
-	});
-
-	it("sends one SSO update when confirm is clicked twice while pending", async () => {
-		let posted = 0;
-		let release!: (value: Response) => void;
-		usersList();
-		server.use(
-			http.patch(
-				apiUrl("/users/op"),
-				() =>
-					new Promise<Response>((resolve) => {
-						posted++;
-						release = resolve;
-					}),
-			),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
-		const save = within(dialog).getByRole("button", {
-			name: "Save SSO access",
-		});
-		await user.click(save);
-		await waitFor(() => expect(save).toBeDisabled());
-		await user.click(save);
-		release(HttpResponse.json({ ...op, sso_email: "op@x.io" }));
-		await waitFor(() =>
-			expect(
-				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
-			).not.toBeInTheDocument(),
-		);
-		expect(posted).toBe(1);
-	});
-
-	it("refetches the user list instead of resending after a network failure", async () => {
-		let patches = 0;
-		let gets = 0;
-		server.use(
-			http.get(apiUrl("/users"), () => {
-				gets++;
-				return HttpResponse.json({ data: [op], next_cursor: null });
-			}),
-			http.patch(apiUrl("/users/op"), () => {
-				patches++;
-				return HttpResponse.error();
-			}),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
-		await user.click(
-			within(dialog).getByRole("button", { name: "Save SSO access" }),
-		);
-		expect(
-			await within(dialog).findByText("Something went wrong."),
-		).toBeInTheDocument();
-		const getsBefore = gets;
-		await user.click(
-			within(dialog).getByRole("button", { name: "Reload list" }),
-		);
-		await waitFor(() => expect(gets).toBeGreaterThan(getsBefore));
-		expect(patches).toBe(1);
-		await waitFor(() =>
-			expect(
-				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
-			).not.toBeInTheDocument(),
-		);
-	});
-
-	it("clears the SSO dialog field and errors on reopen", async () => {
-		usersList();
-		server.use(
-			http.patch(apiUrl("/users/op"), () =>
-				HttpResponse.json({ error: "sso_email_taken" }, { status: 409 }),
-			),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const first = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		await user.type(within(first).getByLabelText("SSO email"), "bad-value");
-		await user.click(
-			within(first).getByRole("button", { name: "Save SSO access" }),
-		);
-		expect(
-			await within(first).findByText("Enter a valid email address."),
-		).toBeInTheDocument();
-		await user.click(within(first).getByRole("button", { name: "Cancel" }));
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const second = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		expect(within(second).getByLabelText("SSO email")).toHaveValue("");
-		expect(
-			within(second).queryByText("Enter a valid email address."),
-		).not.toBeInTheDocument();
-		expect(
-			within(second).queryByText("Another user already uses this SSO email."),
-		).not.toBeInTheDocument();
-	});
-
-	it("refuses to save an empty SSO email and points to the remove action", async () => {
-		const patched = vi.fn();
-		usersList();
-		server.use(
-			http.patch(apiUrl("/users/op"), async ({ request }) => {
-				patched(await request.json());
-				return HttpResponse.json({ ...op, sso_email: null });
-			}),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		expect(
-			within(dialog).queryByRole("button", { name: "Remove SSO access" }),
+			screen.queryByRole("button", { name: "Unlink SSO for plain@x.io" }),
 		).not.toBeInTheDocument();
 		await user.click(
-			within(dialog).getByRole("button", { name: "Save SSO access" }),
+			await screen.findByRole("button", { name: "Unlink SSO for bound@x.io" }),
 		);
 		expect(
-			await within(dialog).findByText("Enter a valid email address."),
+			await screen.findByText(/Unlink SSO for bound@x.io/),
 		).toBeInTheDocument();
-		expect(patched).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Unlink" }));
+		await waitFor(() =>
+			expect((unlinked as { called?: boolean }).called).toBe(true),
+		);
 	});
 
-	it("prefills the current SSO email and removes access only through the remove action", async () => {
-		const patched = vi.fn();
-		const withSso = { ...op, sso_email: "op@x.io", sso_linked: true };
+	it("shows last_admin copy when unlink would remove the last admin", async () => {
 		server.use(
 			http.get(apiUrl("/users"), () =>
-				HttpResponse.json({ data: [withSso], next_cursor: null }),
+				HttpResponse.json({
+					data: [
+						{
+							username: "sole@x.io",
+							role: "admin",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: false,
+							sso: {
+								provider_id: "ssp_1",
+								provider_name: "Acme",
+								email: "sole@x.io",
+							},
+						},
+					],
+					next_cursor: null,
+				}),
 			),
-			http.patch(apiUrl("/users/op"), async ({ request }) => {
-				patched(await request.json());
-				return HttpResponse.json({ ...op, sso_email: null });
-			}),
-		);
-		const { user } = renderApp("/settings?tab=users");
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		const field = within(dialog).getByLabelText("SSO email");
-		expect(field).toHaveValue("op@x.io");
-		await user.clear(field);
-		await user.type(field, "draft@x.io");
-		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
-		);
-		const reopened = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		expect(within(reopened).getByLabelText("SSO email")).toHaveValue("op@x.io");
-		await user.click(
-			within(reopened).getByRole("button", { name: "Remove SSO access" }),
-		);
-		await waitFor(() =>
-			expect(patched).toHaveBeenCalledWith({ sso_email: null }),
-		);
-		expect(patched).toHaveBeenCalledTimes(1);
-	});
-
-	it("shows last_admin errors inside the SSO dialog", async () => {
-		usersList();
-		server.use(
-			http.patch(apiUrl("/users/op"), () =>
+			http.post(apiUrl("/users/sole@x.io/sso/unlink"), () =>
 				HttpResponse.json({ error: "last_admin" }, { status: 409 }),
 			),
 		);
 		const { user } = renderApp("/settings?tab=users");
 		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+			await screen.findByRole("button", { name: "Unlink SSO for sole@x.io" }),
 		);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Edit SSO access for op",
-		});
-		await user.type(within(dialog).getByLabelText("SSO email"), "op@x.io");
-		await user.click(
-			within(dialog).getByRole("button", { name: "Save SSO access" }),
-		);
-		expect(await within(dialog).findByText("last_admin")).toBeInTheDocument();
+		await user.click(await screen.findByRole("button", { name: "Unlink" }));
+		expect(
+			await screen.findByText("This would leave no admin able to sign in."),
+		).toBeInTheDocument();
 	});
 
-	it("closes the SSO dialog with Escape", async () => {
-		usersList();
+	it("shows a generic error when unlink fails", async () => {
+		server.use(
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({
+					data: [
+						{
+							username: "err@x.io",
+							role: "viewer",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: false,
+							sso: {
+								provider_id: "ssp_1",
+								provider_name: "Acme",
+								email: "err@x.io",
+							},
+						},
+					],
+					next_cursor: null,
+				}),
+			),
+			http.post(apiUrl("/users/err@x.io/sso/unlink"), () =>
+				HttpResponse.json({ error: "internal" }, { status: 500 }),
+			),
+		);
 		const { user } = renderApp("/settings?tab=users");
 		await user.click(
-			await screen.findByRole("button", { name: "Edit SSO access for op" }),
+			await screen.findByRole("button", { name: "Unlink SSO for err@x.io" }),
 		);
-		await screen.findByRole("dialog", { name: "Edit SSO access for op" });
+		await user.click(await screen.findByRole("button", { name: "Unlink" }));
+		expect(await screen.findByText("internal")).toBeInTheDocument();
+	});
+
+	it("cancels unlink without calling the API", async () => {
+		const unlinked = vi.fn();
+		server.use(
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({
+					data: [
+						{
+							username: "c@x.io",
+							role: "viewer",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: false,
+							sso: {
+								provider_id: "ssp_1",
+								provider_name: "Acme",
+								email: "c@x.io",
+							},
+						},
+					],
+					next_cursor: null,
+				}),
+			),
+			http.post(apiUrl("/users/c@x.io/sso/unlink"), () => {
+				unlinked();
+				return HttpResponse.json({}, { status: 200 });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Unlink SSO for c@x.io" }),
+		);
+		await user.click(await screen.findByRole("button", { name: "Cancel" }));
+		expect(unlinked).not.toHaveBeenCalled();
+		expect(
+			screen.queryByText(/Unlink SSO for c@x.io\?/),
+		).not.toBeInTheDocument();
+	});
+
+	it("closes the unlink dialog with Escape", async () => {
+		server.use(
+			http.get(apiUrl("/users"), () =>
+				HttpResponse.json({
+					data: [
+						{
+							username: "e@x.io",
+							role: "viewer",
+							created_at: 0,
+							updated_at: 0,
+							disabled_at: null,
+							has_password: false,
+							sso: {
+								provider_id: "ssp_1",
+								provider_name: "Acme",
+								email: "e@x.io",
+							},
+						},
+					],
+					next_cursor: null,
+				}),
+			),
+		);
+		const { user } = renderApp("/settings?tab=users");
+		await user.click(
+			await screen.findByRole("button", { name: "Unlink SSO for e@x.io" }),
+		);
+		await screen.findByText(/Unlink SSO for e@x.io\?/);
 		await user.keyboard("{Escape}");
 		await waitFor(() =>
 			expect(
-				screen.queryByRole("heading", { name: "Edit SSO access for op" }),
+				screen.queryByText(/Unlink SSO for e@x.io\?/),
 			).not.toBeInTheDocument(),
 		);
 	});

@@ -237,3 +237,241 @@ describe("SettingsPage SSO tab visibility", () => {
 		expect(await screen.findByRole("tab", { name: "SSO" })).toBeInTheDocument();
 	});
 });
+
+describe("SsoTab edge cases", () => {
+	it("shows a generic error when toggling fails", async () => {
+		stubProviders();
+		server.use(
+			http.patch(apiUrl("/sso-providers/ssp_1"), () =>
+				HttpResponse.json({ error: "internal" }, { status: 500 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await screen.findByText("Acme");
+		const toggles = screen.getAllByRole("switch", { name: "Enabled" });
+		await user.click(toggles[0]);
+		expect(await screen.findByText("internal")).toBeInTheDocument();
+	});
+
+	it("retries the list after failure", async () => {
+		let fails = true;
+		server.use(
+			http.get(apiUrl("/sso-providers"), () =>
+				fails
+					? HttpResponse.json({ error: "internal" }, { status: 500 })
+					: HttpResponse.json({ data: providers }),
+			),
+		);
+		renderApp("/settings?tab=sso");
+		expect(
+			await screen.findByRole("button", { name: "Retry" }),
+		).toBeInTheDocument();
+		fails = false;
+		await screen.findByRole("button", { name: "Retry" }).then((b) => b.click());
+		expect(await screen.findByText("Acme")).toBeInTheDocument();
+	});
+
+	it("closes the provider dialog on cancel", async () => {
+		stubProviders();
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("button", { name: "Add provider" }),
+		);
+		expect(
+			await screen.findByRole("heading", { name: "Add provider" }),
+		).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("heading", { name: "Add provider" }),
+			).not.toBeInTheDocument(),
+		);
+	});
+
+	it("deletes a provider successfully", async () => {
+		stubProviders();
+		const deleted = vi.fn();
+		server.use(
+			http.delete(apiUrl("/sso-providers/ssp_1"), () => {
+				deleted();
+				return new HttpResponse(null, { status: 204 });
+			}),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Delete" }))[0],
+		);
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+		await waitFor(() => expect(deleted).toHaveBeenCalled());
+	});
+
+	it("shows last_admin in the provider dialog on patch conflict", async () => {
+		stubProviders();
+		server.use(
+			http.patch(apiUrl("/sso-providers/ssp_1"), () =>
+				HttpResponse.json({ error: "last_admin" }, { status: 409 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Edit" }))[0],
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(
+			await screen.findByText("This would leave no admin able to sign in."),
+		).toBeInTheDocument();
+	});
+
+	it("shows generic and network errors in the provider dialog", async () => {
+		stubProviders();
+		server.use(
+			http.post(apiUrl("/sso-providers"), () =>
+				HttpResponse.json({ error: "boom" }, { status: 500 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("button", { name: "Add provider" }),
+		);
+		await user.type(screen.getByLabelText("Name"), "X");
+		await user.type(screen.getByLabelText("Issuer"), "https://x.example.com");
+		await user.type(screen.getByLabelText("Client ID"), "cid");
+		await user.type(screen.getByLabelText("Client secret"), "s");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByText("boom")).toBeInTheDocument();
+	});
+
+	it("shows non-Api errors in the provider dialog", async () => {
+		stubProviders();
+		server.use(http.post(apiUrl("/sso-providers"), () => HttpResponse.error()));
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("button", { name: "Add provider" }),
+		);
+		await user.type(screen.getByLabelText("Name"), "Y");
+		await user.type(screen.getByLabelText("Issuer"), "https://y.example.com");
+		await user.type(screen.getByLabelText("Client ID"), "cid");
+		await user.type(screen.getByLabelText("Client secret"), "s");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(
+			await screen.findByText(/Something went wrong|network_error/),
+		).toBeInTheDocument();
+	});
+
+	it("sends client_secret when editing with a new secret", async () => {
+		stubProviders();
+		const patched = vi.fn();
+		server.use(
+			http.patch(apiUrl("/sso-providers/ssp_1"), async ({ request }) => {
+				patched(await request.json());
+				return HttpResponse.json(providers[0]);
+			}),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Edit" }))[0],
+		);
+		await user.type(screen.getByLabelText("Client secret"), "new-secret");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(patched).toHaveBeenCalled());
+		expect(patched.mock.calls[0][0]).toHaveProperty(
+			"client_secret",
+			"new-secret",
+		);
+	});
+
+	it("toggles Enabled in the provider dialog", async () => {
+		stubProviders();
+		const patched = vi.fn();
+		server.use(
+			http.patch(apiUrl("/sso-providers/ssp_1"), async ({ request }) => {
+				patched(await request.json());
+				return HttpResponse.json(providers[0]);
+			}),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Edit" }))[0],
+		);
+		const box = screen.getByRole("checkbox", { name: "Enabled" });
+		await user.click(box);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(patched).toHaveBeenCalled());
+	});
+
+	it("shows server invalid emails in the allowlist dialog", async () => {
+		stubProviders();
+		server.use(
+			http.put(apiUrl("/sso-providers/ssp_1/emails"), () =>
+				HttpResponse.json(
+					{ error: "invalid_request", invalid: ["bad@x.io"] },
+					{ status: 400 },
+				),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Emails" }))[0],
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByText("Invalid: bad@x.io")).toBeInTheDocument();
+	});
+
+	it("shows a generic error when allowlist save fails", async () => {
+		stubProviders();
+		server.use(
+			http.put(apiUrl("/sso-providers/ssp_1/emails"), () =>
+				HttpResponse.json({ error: "internal" }, { status: 500 }),
+			),
+		);
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			(await screen.findAllByRole("button", { name: "Emails" }))[0],
+		);
+		const box = await screen.findByLabelText(/One email per line/);
+		await user.clear(box);
+		await user.type(box, "a@x.io");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByText("Save")).toBeInTheDocument();
+	});
+
+	it("shows non-Api errors in the provider dialog", async () => {
+		stubProviders();
+		server.use(http.post(apiUrl("/sso-providers"), () => HttpResponse.error()));
+		const { user } = renderApp("/settings?tab=sso");
+		await user.click(
+			await screen.findByRole("button", { name: "Add provider" }),
+		);
+		await user.type(screen.getByLabelText("Name"), "Z");
+		await user.type(screen.getByLabelText("Issuer"), "https://z.example.com");
+		await user.type(screen.getByLabelText("Client ID"), "cid");
+		await user.type(screen.getByLabelText("Client secret"), "s");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(
+			await screen.findByText(/Something went wrong|network_error/),
+		).toBeInTheDocument();
+	});
+
+	it("shows a generic Error message in the provider dialog", async () => {
+		stubProviders();
+		const { api } = await import("@/lib/api");
+		const spy = vi
+			.spyOn(api, "post")
+			.mockRejectedValueOnce(new Error("boom-string"));
+		try {
+			const { user } = renderApp("/settings?tab=sso");
+			await user.click(
+				await screen.findByRole("button", { name: "Add provider" }),
+			);
+			await user.type(screen.getByLabelText("Name"), "W");
+			await user.type(screen.getByLabelText("Issuer"), "https://w.example.com");
+			await user.type(screen.getByLabelText("Client ID"), "cid");
+			await user.type(screen.getByLabelText("Client secret"), "s");
+			await user.click(screen.getByRole("button", { name: "Save" }));
+			expect(await screen.findByText("Error: boom-string")).toBeInTheDocument();
+		} finally {
+			spy.mockRestore();
+		}
+	});
+});

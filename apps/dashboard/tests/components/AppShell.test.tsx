@@ -459,6 +459,26 @@ describe("AppShell", () => {
 		).toBeInTheDocument();
 	});
 
+	it("shows generic SSO text when no provider name", async () => {
+		server.use(
+			http.get(apiUrl("/me"), () =>
+				HttpResponse.json({
+					...meFor("viewer"),
+					has_password: false,
+					sso_provider_name: null,
+				}),
+			),
+		);
+		const { user } = renderApp("/");
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Account: viewer@example.com, viewer",
+			}),
+		);
+		const menu = await screen.findByRole("menu");
+		expect(within(menu).getByText("You sign in with SSO.")).toBeInTheDocument();
+	});
+
 	it("shows SSO sign-in text without a password form for SSO users", async () => {
 		server.use(
 			http.get(apiUrl("/me"), () =>

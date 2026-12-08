@@ -1,10 +1,4 @@
-import {
-	type Page,
-	ROLES,
-	type Role,
-	ssoEmail,
-	type User,
-} from "@hookflare/shared";
+import { type Page, ROLES, type Role, type User } from "@hookflare/shared";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiTokensDialog } from "@/components/ApiTokensDialog";
@@ -42,28 +36,18 @@ type Pending = {
 	label: string;
 };
 
-function ssoErrorText(err: unknown): string {
-	if (err instanceof ApiError && err.code === "sso_email_taken") {
-		return "Another user already uses this SSO email.";
-	}
-	if (err instanceof ApiError && err.code === "network_error") {
-		return "Something went wrong.";
-	}
-	return errorText(err);
-}
-
 export function UsersTab() {
 	const qc = useQueryClient();
 	const me = useMe();
 	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
-	const [ssoEmail, setSsoEmail] = useState("");
 	const [role, setRole] = useState<Role>("viewer");
 	const [addError, setAddError] = useState<string | null>(null);
 	const [adding, setAdding] = useState(false);
 	const [pending, setPending] = useState<Pending | null>(null);
 	const [resetUser, setResetUser] = useState<string | null>(null);
-	const [ssoUser, setSsoUser] = useState<User | null>(null);
+	const [unlinking, setUnlinking] = useState<string | null>(null);
+	const [unlinkError, setUnlinkError] = useState<string | null>(null);
 	const [tokensUser, setTokensUser] = useState<string | null>(null);
 	const tokensButton = (name: string) => (
 		<Button
@@ -90,30 +74,35 @@ export function UsersTab() {
 			await api.post("/users", {
 				username: username.trim().toLowerCase(),
 				role,
-				...(password ? { password } : {}),
-				...(ssoEmail.trim()
-					? { sso_email: ssoEmail.trim().toLowerCase() }
-					: {}),
+				password,
 			});
 			setUsername("");
 			setPassword("");
-			setSsoEmail("");
 			await refresh();
 		} catch (err) {
-			setAddError(ssoErrorText(err));
+			setAddError(errorText(err));
 		} finally {
 			setAdding(false);
 		}
 	};
-	const addReady =
-		!adding &&
-		username.trim() !== "" &&
-		(password !== "" || ssoEmail.trim() !== "");
+	const addReady = !adding && username.trim() !== "" && password !== "";
+	const unlink = async (name: string) => {
+		setUnlinkError(null);
+		try {
+			await api.post(`/users/${encodeURIComponent(name)}/sso/unlink`, {});
+			setUnlinking(null);
+			await refresh();
+		} catch (err) {
+			if (err instanceof ApiError && err.code === "last_admin") {
+				setUnlinkError("This would leave no admin able to sign in.");
+			} else {
+				setUnlinkError(errorText(err));
+			}
+		}
+	};
 	return (
 		<div className="space-y-4">
-			<DirtyFormGuard
-				dirty={username !== "" || password !== "" || ssoEmail !== ""}
-			>
+			<DirtyFormGuard dirty={username !== "" || password !== ""}>
 				{() => (
 					<div className="flex flex-wrap items-end gap-3">
 						<FormField
@@ -139,18 +128,6 @@ export function UsersTab() {
 								autoComplete="new-password"
 								value={password}
 								onChange={(e) => setPassword(e.target.value)}
-							/>
-						</FormField>
-						<FormField
-							className="w-56 max-w-full"
-							htmlFor="u-sso-email"
-							label="SSO email"
-						>
-							<Input
-								id="u-sso-email"
-								autoComplete="off"
-								value={ssoEmail}
-								onChange={(e) => setSsoEmail(e.target.value)}
 							/>
 						</FormField>
 						<Select value={role} onValueChange={(v) => setRole(v as Role)}>
@@ -218,10 +195,9 @@ export function UsersTab() {
 							<span className="inline-flex flex-wrap items-center gap-2">
 								<StatusBadge status={u.disabled_at ? "disabled" : "active"} />
 								{u.disabled_at !== null && <TimeText ms={u.disabled_at} />}
-								{u.sso_email ? (
+								{u.sso ? (
 									<span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-secondary px-2 py-1 text-[11px] font-medium whitespace-nowrap text-foreground">
-										SSO · {u.sso_email} ·{" "}
-										{u.sso_linked ? "linked" : "pending first sign-in"}
+										SSO · {u.sso.provider_name} · {u.sso.email}
 									</span>
 								) : null}
 							</span>
@@ -242,14 +218,19 @@ export function UsersTab() {
 									>
 										Reset password
 									</Button>
-									<Button
-										variant="outline"
-										size="sm"
-										aria-label={`Edit SSO access for ${u.username}`}
-										onClick={() => setSsoUser(u)}
-									>
-										Edit SSO access
-									</Button>
+									{u.sso ? (
+										<Button
+											variant="outline"
+											size="sm"
+											aria-label={`Unlink SSO for ${u.username}`}
+											onClick={() => {
+												setUnlinkError(null);
+												setUnlinking(u.username);
+											}}
+										>
+											Unlink SSO
+										</Button>
+									) : null}
 									{tokensButton(u.username)}
 									{u.disabled_at ? (
 										<Button
@@ -289,49 +270,73 @@ export function UsersTab() {
 					},
 				]}
 			/>
-			<ConfirmDialog
-				open={pending !== null}
-				onOpenChange={(o) => {
-					/* istanbul ignore else -- @preserve */
-					if (!o) setPending(null);
-				}}
-				title={pending?.title ?? ""}
-				description="The change applies on the user's next request."
-				confirmLabel={pending?.label ?? "Confirm"}
-				destructive={pending?.body.disabled === true}
-				onConfirm={async (reason) => {
-					/* istanbul ignore if -- @preserve */
-					if (!pending) return;
-					await api.patch(`/users/${encodeURIComponent(pending.username)}`, {
-						...pending.body,
-						...(reason ? { reason } : {}),
-					});
-					await refresh();
-				}}
-			/>
-			<ResetPasswordDialog
-				username={resetUser}
-				onOpenChange={(o) => {
-					/* istanbul ignore else -- @preserve */
-					if (!o) setResetUser(null);
-				}}
-			/>
-			{ssoUser !== null && (
-				<SsoAccessDialog
-					key={ssoUser.username}
-					user={ssoUser}
-					onClose={() => setSsoUser(null)}
-					onSaved={refresh}
+			{pending !== null && (
+				<ConfirmDialog
+					open
+					onOpenChange={() => setPending(null)}
+					title={pending.title}
+					description="The change applies on the user's next request."
+					confirmLabel={pending.label}
+					destructive={pending.body.disabled === true}
+					onConfirm={async (reason) => {
+						await api.patch(`/users/${encodeURIComponent(pending.username)}`, {
+							...pending.body,
+							...(reason ? { reason } : {}),
+						});
+						await refresh();
+					}}
 				/>
+			)}
+			{resetUser !== null && (
+				<ResetPasswordDialog
+					username={resetUser}
+					onOpenChange={() => setResetUser(null)}
+				/>
+			)}
+			{unlinking !== null && (
+				<Dialog
+					open
+					onOpenChange={() => {
+						setUnlinking(null);
+						setUnlinkError(null);
+					}}
+				>
+					<DialogContent>
+						<DialogHeader>
+							<DialogTitle>{`Unlink SSO for ${unlinking}?`}</DialogTitle>
+						</DialogHeader>
+						<p className="text-sm text-muted-foreground">
+							The user loses SSO access and is signed out.
+						</p>
+						{unlinkError ? (
+							<p className="text-sm text-failure">{unlinkError}</p>
+						) : null}
+						<DialogFooter>
+							<Button
+								variant="outline"
+								onClick={() => {
+									setUnlinking(null);
+									setUnlinkError(null);
+								}}
+							>
+								Cancel
+							</Button>
+							<Button
+								onClick={() => {
+									void unlink(unlinking);
+								}}
+							>
+								Unlink
+							</Button>
+						</DialogFooter>
+					</DialogContent>
+				</Dialog>
 			)}
 			{tokensUser !== null && (
 				<ApiTokensDialog
 					username={tokensUser}
 					open
-					onOpenChange={(o) => {
-						/* istanbul ignore else -- @preserve */
-						if (!o) setTokensUser(null);
-					}}
+					onOpenChange={() => setTokensUser(null)}
 				/>
 			)}
 		</div>
@@ -342,7 +347,7 @@ function ResetPasswordDialog({
 	username,
 	onOpenChange,
 }: {
-	username: string | null;
+	username: string;
 	onOpenChange: (o: boolean) => void;
 }) {
 	const [password, setPassword] = useState("");
@@ -357,8 +362,6 @@ function ResetPasswordDialog({
 		onOpenChange(false);
 	};
 	const reset = async () => {
-		/* istanbul ignore if -- @preserve */
-		if (!username) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -375,13 +378,7 @@ function ResetPasswordDialog({
 	return (
 		<DirtyFormGuard dirty={dirty}>
 			{(requestClose) => (
-				<Dialog
-					open={username !== null}
-					onOpenChange={(o) => {
-						/* istanbul ignore else -- @preserve */
-						if (!o) requestClose(close);
-					}}
-				>
+				<Dialog open onOpenChange={() => requestClose(close)}>
 					<DialogContent>
 						<DialogHeader>
 							<DialogTitle>Reset password for {username}</DialogTitle>
@@ -425,110 +422,5 @@ function ResetPasswordDialog({
 				</Dialog>
 			)}
 		</DirtyFormGuard>
-	);
-}
-
-function SsoAccessDialog({
-	user,
-	onClose,
-	onSaved,
-}: {
-	user: User;
-	onClose: () => void;
-	onSaved: () => void;
-}) {
-	const username = user.username;
-	const current = user.sso_email ?? null;
-	const [email, setEmail] = useState(current ?? "");
-	const [clientError, setClientError] = useState<string | null>(null);
-	const [serverError, setServerError] = useState<string | null>(null);
-	const [failed, setFailed] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const send = async (value: string | null) => {
-		setBusy(true);
-		setClientError(null);
-		setServerError(null);
-		try {
-			await api.patch(`/users/${encodeURIComponent(username)}`, {
-				sso_email: value,
-			});
-			onSaved();
-			onClose();
-		} catch (err) {
-			if (err instanceof ApiError && err.code === "network_error") {
-				setFailed(true);
-			}
-			setServerError(ssoErrorText(err));
-		} finally {
-			setBusy(false);
-		}
-	};
-	const save = () => {
-		const trimmed = email.trim();
-		if (!ssoEmail.safeParse(trimmed).success) {
-			setClientError("Enter a valid email address.");
-			return;
-		}
-		void send(trimmed.toLowerCase());
-	};
-	return (
-		<Dialog
-			open
-			onOpenChange={(o) => {
-				/* istanbul ignore else -- @preserve */
-				if (!o) onClose();
-			}}
-		>
-			<DialogContent>
-				<DialogHeader>
-					<DialogTitle>Edit SSO access for {username}</DialogTitle>
-				</DialogHeader>
-				<p className="text-sm text-muted-foreground">
-					Saving or removing signs the user out everywhere and revokes their API
-					tokens.
-				</p>
-				<FormField htmlFor="sso-email" label="SSO email">
-					<Input
-						id="sso-email"
-						autoComplete="off"
-						value={email}
-						onChange={(e) => setEmail(e.target.value)}
-					/>
-				</FormField>
-				{(clientError ?? serverError) && (
-					<p className="text-sm text-failure">{clientError ?? serverError}</p>
-				)}
-				<DialogFooter>
-					<Button variant="outline" onClick={onClose}>
-						Cancel
-					</Button>
-					{failed ? (
-						<Button
-							onClick={() => {
-								onSaved();
-								onClose();
-							}}
-						>
-							Reload list
-						</Button>
-					) : (
-						<>
-							{current !== null && (
-								<Button
-									variant="destructive"
-									disabled={busy}
-									onClick={() => void send(null)}
-								>
-									Remove SSO access
-								</Button>
-							)}
-							<Button disabled={busy} onClick={save}>
-								Save SSO access
-							</Button>
-						</>
-					)}
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
 	);
 }

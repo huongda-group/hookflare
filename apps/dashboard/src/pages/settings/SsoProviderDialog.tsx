@@ -1,5 +1,5 @@
 import type { SsoProvider } from "@hookflare/shared";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { FormField } from "@/components/FormField";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,14 +44,11 @@ export function SsoProviderDialog({
 	const [clientSecret, setClientSecret] = useState("");
 	const [enabled, setEnabled] = useState(provider?.enabled ?? true);
 	const [error, setError] = useState<string | null>(null);
-	const inFlight = useRef(false);
 	const create = useCreateSsoProvider();
 	const patch = usePatchSsoProvider(provider?.id ?? "");
 	const pending = create.isPending || patch.isPending;
 
 	async function save() {
-		if (inFlight.current) return;
-		inFlight.current = true;
 		setError(null);
 		try {
 			if (provider) {
@@ -76,8 +73,6 @@ export function SsoProviderDialog({
 			onSaved();
 		} catch (err) {
 			setError(friendlyError(err));
-		} finally {
-			inFlight.current = false;
 		}
 	}
 
@@ -135,6 +130,9 @@ export function SsoProviderDialog({
 					{error ? <p className="text-sm text-failure">{error}</p> : null}
 				</div>
 				<div className="flex justify-end gap-2 pt-4">
+					<Button variant="outline" onClick={() => onOpenChange(false)}>
+						Cancel
+					</Button>
 					<Button disabled={pending} onClick={save}>
 						Save
 					</Button>

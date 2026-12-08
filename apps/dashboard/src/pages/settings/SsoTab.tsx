@@ -40,7 +40,7 @@ function EnabledToggle({ id, enabled }: { id: string; enabled: boolean }) {
 								if (err instanceof ApiError && err.code === "last_admin") {
 									setError("This would leave no admin able to sign in.");
 								} else {
-									setError(err instanceof Error ? err.message : String(err));
+									setError((err as Error).message);
 								}
 							},
 						},
@@ -155,9 +155,7 @@ export function SsoTab() {
 			{editing ? (
 				<SsoProviderDialog
 					provider={editing === "new" ? undefined : editing}
-					onOpenChange={(o) => {
-						if (!o) setEditing(null);
-					}}
+					onOpenChange={() => setEditing(null)}
 					onSaved={() => {
 						setEditing(null);
 						invalidate();
@@ -168,9 +166,7 @@ export function SsoTab() {
 				<SsoAllowlistDialog
 					providerId={emailsFor.id}
 					providerName={emailsFor.name}
-					onOpenChange={(o) => {
-						if (!o) setEmailsFor(null);
-					}}
+					onOpenChange={() => setEmailsFor(null)}
 					onSaved={() => {
 						setEmailsFor(null);
 						invalidate();
@@ -183,9 +179,7 @@ export function SsoTab() {
 					title={`Delete ${deleting.name}?`}
 					description={`${deleting.bound_user_count} bound users lose SSO access and are signed out.`}
 					confirmLabel="Delete"
-					onOpenChange={(o) => {
-						if (!o) setDeleting(null);
-					}}
+					onOpenChange={() => setDeleting(null)}
 					onConfirm={async () => {
 						await del.mutateAsync({});
 						setDeleting(null);
