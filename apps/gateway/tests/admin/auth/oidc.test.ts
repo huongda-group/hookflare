@@ -7,7 +7,7 @@ import {
 	pkcePair,
 	resetOidcCacheForTests,
 } from "../../../src/admin/auth/oidc";
-import type { OidcOnConfig } from "../../../src/admin/auth/oidc-config";
+import type { OidcClientConfig } from "../../../src/admin/auth/oidc-config";
 import { createFakeIdp } from "../../helpers/fake-idp";
 
 const NOW = 1_800_000_000_000;
@@ -16,15 +16,13 @@ const CLIENT_SECRET = "e2e-secret";
 
 function configFor(
 	issuer: string,
-	overrides: Partial<OidcOnConfig> = {},
-): OidcOnConfig {
+	overrides: Partial<OidcClientConfig> = {},
+): OidcClientConfig {
 	return {
-		mode: "on",
+		providerId: "ssp_00000000000000000000000000",
 		issuer,
 		clientId: CLIENT_ID,
 		clientSecret: CLIENT_SECRET,
-		displayName: "Fake IdP",
-		adminEmails: new Set(),
 		...overrides,
 	};
 }
@@ -113,6 +111,22 @@ describe("loadProvider", () => {
 		expect(provider?.jwks.keys).toHaveLength(1);
 		expect(countUrl(fake.requests, ".well-known")).toBe(1);
 		expect(countUrl(fake.requests, "/jwks")).toBe(1);
+	});
+
+	it("caches by provider id even when the issuer matches", async () => {
+		const fake = await createFakeIdp();
+		const a = configFor(fake.issuer, {
+			providerId: "ssp_00000000000000000000000001",
+		});
+		const b = configFor(fake.issuer, {
+			providerId: "ssp_00000000000000000000000002",
+		});
+		await loadProvider(fake.fetch, a, NOW);
+		expect(fake.requests).toHaveLength(2);
+		await loadProvider(fake.fetch, b, NOW);
+		expect(fake.requests).toHaveLength(4);
+		await loadProvider(fake.fetch, a, NOW + 1000);
+		expect(fake.requests).toHaveLength(4);
 	});
 
 	it("caches by issuer for 10 minutes and refetches after expiry", async () => {

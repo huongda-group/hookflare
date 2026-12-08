@@ -11,6 +11,7 @@ export type SsoFlow = {
 	nonce: string;
 	verifier: string;
 	next: string;
+	providerId: string;
 	exp: number;
 };
 
@@ -29,6 +30,7 @@ function isSsoFlow(value: unknown): value is SsoFlow {
 		typeof flow.nonce === "string" &&
 		typeof flow.verifier === "string" &&
 		typeof flow.next === "string" &&
+		typeof flow.providerId === "string" &&
 		typeof flow.exp === "number"
 	);
 }

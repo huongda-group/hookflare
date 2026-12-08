@@ -5,7 +5,7 @@ import {
 	jwtVerify,
 } from "jose";
 import { isAllowedOidcUrl } from "@hookflare/shared";
-import { normalizeEmail, type OidcOnConfig } from "./oidc-config";
+import { normalizeEmail, type OidcClientConfig } from "./oidc-config";
 
 export type OidcProvider = {
 	authorizationEndpoint: string;
@@ -71,10 +71,10 @@ function isJwks(doc: unknown): doc is JSONWebKeySet {
 
 export async function loadProvider(
 	fetchFn: typeof fetch,
-	config: OidcOnConfig,
+	config: OidcClientConfig,
 	now: number,
 ): Promise<OidcProvider | null> {
-	const cached = providerCache.get(config.issuer);
+	const cached = providerCache.get(`${config.providerId}\n${config.issuer}`);
 	if (cached && cached.expiresAt > now) return cached.provider;
 	const doc = (await fetchJson(fetchFn, discoveryUrl(config.issuer))) as Record<
 		string,
@@ -102,7 +102,7 @@ export async function loadProvider(
 		tokenEndpoint,
 		jwks: jwksDoc,
 	};
-	providerCache.set(config.issuer, {
+	providerCache.set(`${config.providerId}\n${config.issuer}`, {
 		provider,
 		jwksUri,
 		expiresAt: now + DISCOVERY_TTL_MS,
@@ -125,7 +125,7 @@ export async function pkcePair(): Promise<{
 
 export function authorizationUrl(
 	provider: OidcProvider,
-	config: OidcOnConfig,
+	config: OidcClientConfig,
 	a: { redirectUri: string; state: string; nonce: string; challenge: string },
 ): string {
 	const params = new URLSearchParams({
@@ -143,10 +143,10 @@ export function authorizationUrl(
 
 async function refetchJwks(
 	fetchFn: typeof fetch,
-	config: OidcOnConfig,
+	config: OidcClientConfig,
 	provider: OidcProvider,
 ): Promise<boolean> {
-	const entry = providerCache.get(config.issuer);
+	const entry = providerCache.get(`${config.providerId}\n${config.issuer}`);
 	if (!entry) return false;
 	const fresh = await fetchJson(fetchFn, entry.jwksUri);
 	if (!isJwks(fresh)) return false;
@@ -158,7 +158,7 @@ async function refetchJwks(
 export async function exchangeAndVerify(
 	fetchFn: typeof fetch,
 	provider: OidcProvider,
-	config: OidcOnConfig,
+	config: OidcClientConfig,
 	a: {
 		code: string;
 		redirectUri: string;

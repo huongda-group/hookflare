@@ -20,6 +20,7 @@ function flowWith(exp: number): SsoFlow {
 		nonce: "nonce-abc",
 		verifier: "verifier-abc",
 		next: "/events?x=1",
+		providerId: "ssp_00000000000000000000000000",
 		exp,
 	};
 }
@@ -136,6 +137,22 @@ describe("sso flow cookie", () => {
 		}
 	});
 
+	it("returns null for a flow sealed without a provider id", async () => {
+		const t = testApp();
+		const legacy = {
+			state: "state-abc",
+			nonce: "nonce-abc",
+			verifier: "verifier-abc",
+			next: "/events?x=1",
+			exp: NOW + SSO_FLOW_TTL_MS,
+		};
+		const sealed = await encryptSecret(t.env, JSON.stringify(legacy), "sso.flow");
+		const res = await t.request("https://hooks.example.com/read", {
+			headers: { cookie: `${SSO_COOKIE}=${sealed}` },
+		});
+		expect(await res.json()).toEqual({ result: null });
+	});
+
 	it("never exposes the plaintext state or verifier", async () => {
 		const t = testApp({
 			flow: {
@@ -143,6 +160,7 @@ describe("sso flow cookie", () => {
 				nonce: "super-secret-nonce",
 				verifier: "super-secret-verifier",
 				next: "/",
+				providerId: "ssp_00000000000000000000000000",
 				exp: NOW + SSO_FLOW_TTL_MS,
 			},
 		});
