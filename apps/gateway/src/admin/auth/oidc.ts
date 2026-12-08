@@ -4,11 +4,8 @@ import {
 	type JSONWebKeySet,
 	jwtVerify,
 } from "jose";
-import {
-	isAllowedOidcUrl,
-	normalizeEmail,
-	type OidcOnConfig,
-} from "./oidc-config";
+import { isAllowedOidcUrl } from "@hookflare/shared";
+import { normalizeEmail, type OidcOnConfig } from "./oidc-config";
 
 export type OidcProvider = {
 	authorizationEndpoint: string;

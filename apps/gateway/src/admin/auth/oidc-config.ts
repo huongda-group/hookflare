@@ -1,3 +1,4 @@
+import { isAllowedOidcUrl } from "@hookflare/shared";
 import type { AppEnv } from "../../env";
 
 export type OidcOnConfig = {
@@ -16,18 +17,6 @@ export type OidcConfig =
 
 export function normalizeEmail(raw: string): string {
 	return raw.trim().toLowerCase();
-}
-
-export function isAllowedOidcUrl(url: string): boolean {
-	let parsed: URL;
-	try {
-		parsed = new URL(url);
-	} catch {
-		return false;
-	}
-	if (parsed.protocol === "https:") return true;
-	if (parsed.protocol !== "http:") return false;
-	return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
 }
 
 function parseAdminEmails(raw: string): ReadonlySet<string> {

@@ -311,7 +311,45 @@ export const password = z
 	.string()
 	.min(PASSWORD_MIN_LENGTH)
 	.max(PASSWORD_MAX_LENGTH);
-export const ssoEmail = z.string().trim().toLowerCase().email().max(254);
+export const SSO_ALLOWLIST_MAX = 1000;
+
+export function isAllowedOidcUrl(url: string): boolean {
+	let parsed: { protocol: string; hostname: string };
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol === "https:") return true;
+	if (parsed.protocol !== "http:") return false;
+	return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+}
+
+export function normalizeAllowlist(lines: readonly string[]): {
+	emails: string[];
+	invalid: string[];
+} {
+	const emails: string[] = [];
+	const invalid: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of lines) {
+		const trimmed = raw.trim();
+		if (trimmed.length === 0) continue;
+		const email = trimmed.toLowerCase();
+		if (
+			!email.includes("@") ||
+			email.length > 254 ||
+			!USERNAME_PATTERN.test(email)
+		) {
+			invalid.push(trimmed);
+			continue;
+		}
+		if (seen.has(email)) continue;
+		seen.add(email);
+		emails.push(email);
+	}
+	return { emails, invalid };
+}
 
 export const loginRequest = z.strictObject({
 	username: z.string().trim().toLowerCase().min(1).max(254),
@@ -326,7 +364,7 @@ export const setupRequest = z.strictObject({
 export type AuthState = {
 	setup_required: boolean;
 	turnstile_site_key: string | null;
-	sso?: { display_name: string; setup_via_sso: boolean } | null;
+	sso_providers: { id: string; name: string }[];
 };
 const graceHours = z.number().int().min(0).max(168).default(24);
 export const eventSearchQuery = z
@@ -398,34 +436,21 @@ export const rotateDestinationSecretRequest = z.strictObject({
 
 export const operateRequest = z.strictObject({ ...optionalReason });
 
-export const createUserRequest = z
-	.strictObject({
-		username,
-		role: z.enum(ROLES),
-		password: password.optional(),
-		sso_email: ssoEmail.optional(),
-		...optionalReason,
-	})
-	.refine((v) => v.password !== undefined || v.sso_email !== undefined, {
-		path: ["password"],
-		message: "password or sso_email is required",
-	});
+export const createUserRequest = z.strictObject({
+	username,
+	role: z.enum(ROLES),
+	password,
+	...optionalReason,
+});
 export const patchUserRequest = z
 	.strictObject({
 		role: z.enum(ROLES).optional(),
 		disabled: z.boolean().optional(),
-		sso_email: ssoEmail.nullable().optional(),
 		...optionalReason,
 	})
-	.refine(
-		(v) =>
-			v.role !== undefined ||
-			v.disabled !== undefined ||
-			v.sso_email !== undefined,
-		{
-			message: "role, disabled, or sso_email is required",
-		},
-	);
+	.refine((v) => v.role !== undefined || v.disabled !== undefined, {
+		message: "role or disabled is required",
+	});
 export const resetPasswordRequest = z.strictObject({
 	password,
 	...optionalReason,
@@ -498,8 +523,7 @@ export type User = {
 	updated_at: number;
 	disabled_at: number | null;
 	has_password: boolean;
-	sso_email: string | null;
-	sso_linked: boolean;
+	sso: { provider_id: string; provider_name: string; email: string } | null;
 };
 export type Me = {
 	username: string;
@@ -507,8 +531,53 @@ export type Me = {
 	permissions: Permission[];
 	project_required: boolean;
 	has_password: boolean;
-	sso_email: string | null;
+	sso_provider_name: string | null;
 };
+export const createSsoProviderRequest = z.strictObject({
+	name: z.string().trim().min(1).max(64),
+	issuer: z.string().trim().max(2048).refine(isAllowedOidcUrl),
+	client_id: z.string().trim().min(1).max(255),
+	client_secret: z.string().min(1).max(1024),
+	enabled: z.boolean().default(true),
+	...optionalReason,
+});
+export const patchSsoProviderRequest = z
+	.strictObject({
+		name: z.string().trim().min(1).max(64).optional(),
+		issuer: z.string().trim().max(2048).refine(isAllowedOidcUrl).optional(),
+		client_id: z.string().trim().min(1).max(255).optional(),
+		client_secret: z.string().min(1).max(1024).optional(),
+		enabled: z.boolean().optional(),
+		...optionalReason,
+	})
+	.refine(
+		(v) =>
+			v.name !== undefined ||
+			v.issuer !== undefined ||
+			v.client_id !== undefined ||
+			v.client_secret !== undefined ||
+			v.enabled !== undefined,
+		{
+			message: "at least one field is required",
+		},
+	);
+export const putSsoAllowlistRequest = z.strictObject({
+	emails: z.array(z.string().max(320)).max(SSO_ALLOWLIST_MAX),
+	...optionalReason,
+});
+export type SsoProvider = {
+	id: string;
+	name: string;
+	issuer: string;
+	client_id: string;
+	client_secret_fingerprint: string;
+	enabled: boolean;
+	allowed_email_count: number;
+	bound_user_count: number;
+	created_at: number;
+	updated_at: number;
+};
+export type SsoAllowlist = { emails: string[] };
 export type ApiToken = {
 	id: string;
 	username: string;
