@@ -454,14 +454,24 @@ describe("LoginPage SSO-only", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("maps 403 password_login_disabled", async () => {
+	it("maps 403 password_login_disabled and keeps the message after the form is hidden", async () => {
+		let passwordLogin = true;
 		server.use(
-			http.post(apiUrl("/auth/login"), () =>
-				HttpResponse.json(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: null,
+					sso_providers: [],
+					password_login: passwordLogin,
+				}),
+			),
+			http.post(apiUrl("/auth/login"), () => {
+				passwordLogin = false;
+				return HttpResponse.json(
 					{ error: "password_login_disabled" },
 					{ status: 403 },
-				),
-			),
+				);
+			}),
 		);
 		const { user } = renderApp("/login");
 		await user.type(await screen.findByLabelText("Username"), "admin");
@@ -469,6 +479,12 @@ describe("LoginPage SSO-only", () => {
 		await user.click(screen.getByRole("button", { name: "Sign in" }));
 		expect(
 			await screen.findByText("Password sign-in is disabled. Use SSO."),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(screen.queryByLabelText("Username")).not.toBeInTheDocument(),
+		);
+		expect(
+			screen.getByText("Password sign-in is disabled. Use SSO."),
 		).toBeInTheDocument();
 	});
 });

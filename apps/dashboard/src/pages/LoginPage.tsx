@@ -147,6 +147,11 @@ export function LoginPage({ next }: { next?: string }) {
 					<AlertDescription>{ssoAlert}</AlertDescription>
 				</Alert>
 			) : null}
+			{error && (
+				<Alert variant="destructive" className="mb-5">
+					<AlertDescription>{error}</AlertDescription>
+				</Alert>
+			)}
 			{passwordLoginOff ? null : (
 				<form onSubmit={submit} className="space-y-5">
 					<FormField htmlFor="login-username" label="Username">
@@ -172,11 +177,6 @@ export function LoginPage({ next }: { next?: string }) {
 							onToken={setToken}
 							resetKey={resetKey}
 						/>
-					)}
-					{error && (
-						<Alert variant="destructive">
-							<AlertDescription>{error}</AlertDescription>
-						</Alert>
 					)}
 					<FieldError message={errors.root?.message} />
 					<Button
