@@ -25,6 +25,8 @@ export type AuditAction =
 	| "user.password_reset"
 	| "user.password_changed"
 	| "user.sso_unlinked"
+	| "user.sso_linked"
+	| "user.sso_email_changed"
 	| "sso_provider.created"
 	| "sso_provider.updated"
 	| "sso_provider.deleted"

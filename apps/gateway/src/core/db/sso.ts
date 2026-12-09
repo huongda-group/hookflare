@@ -69,6 +69,52 @@ export function refreshSsoEmailStmt(
 		.where(eq(users.username, a.username));
 }
 
+export function linkSsoStatements(
+	db: Db,
+	a: {
+		username: string;
+		providerId: string;
+		subject: string;
+		email: string;
+		now: number;
+	},
+) {
+	return [
+		bindSsoStmt(db, a),
+		auditInsertIfChanged(db, {
+			actor: a.username,
+			action: "user.sso_linked",
+			resourceType: "user",
+			resourceId: a.username,
+			diff: { provider_id: a.providerId, email: a.email },
+			at: a.now,
+		}),
+	] as const;
+}
+
+export function changeSsoEmailStatements(
+	db: Db,
+	a: {
+		username: string;
+		providerId: string;
+		from: string | null;
+		to: string;
+		now: number;
+	},
+) {
+	return [
+		refreshSsoEmailStmt(db, { username: a.username, email: a.to, now: a.now }),
+		auditInsertIfChanged(db, {
+			actor: a.username,
+			action: "user.sso_email_changed",
+			resourceType: "user",
+			resourceId: a.username,
+			diff: { provider_id: a.providerId, from: a.from, to: a.to },
+			at: a.now,
+		}),
+	] as const;
+}
+
 export function insertSsoSessionStmt(
 	db: Db,
 	a: {

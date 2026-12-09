@@ -9,7 +9,9 @@ import {
 } from "../../../src/core/db/schema";
 import {
 	bindSsoStmt,
+	changeSsoEmailStatements,
 	insertSsoSessionStmt,
+	linkSsoStatements,
 	provisionViewerStatements,
 	refreshSsoEmailStmt,
 	resolveSsoUser,
@@ -184,6 +186,72 @@ describe("refreshSsoEmailStmt", () => {
 			.from(users)
 			.where(eq(users.username, username));
 		expect(row?.ssoEmail).toBe("new@x.io");
+	});
+});
+
+describe("linkSsoStatements", () => {
+	it("audits the first link only", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
+		const username = `${uid("l")}@x.io`;
+		await seedUser(deps, username, { passwordHash: "h" });
+		const link = (subject: string) =>
+			deps.db.batch([
+				...linkSsoStatements(deps.db, {
+					username,
+					providerId: pid,
+					subject,
+					email: username,
+					now: T0,
+				}),
+			]);
+		const [first] = await link("sub-1");
+		expect(first).toHaveLength(1);
+		const [second] = await link("sub-2");
+		expect(second).toEqual([]);
+		const audits = await deps.db
+			.select()
+			.from(auditLogs)
+			.where(eq(auditLogs.resourceId, username));
+		expect(audits.map((a) => a.action)).toEqual(["user.sso_linked"]);
+	});
+});
+
+describe("changeSsoEmailStatements", () => {
+	it("updates the binding email and audits the change", async () => {
+		const deps = testDeps({ now: () => T0 });
+		const pid = await seedProvider(deps);
+		const username = uid("c");
+		await seedUser(deps, username, {
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "old@x.io",
+		});
+		await deps.db.batch([
+			...changeSsoEmailStatements(deps.db, {
+				username,
+				providerId: pid,
+				from: "old@x.io",
+				to: "new@x.io",
+				now: T0,
+			}),
+		]);
+		const [row] = await deps.db
+			.select()
+			.from(users)
+			.where(eq(users.username, username));
+		expect(row?.ssoEmail).toBe("new@x.io");
+		const audits = await deps.db
+			.select()
+			.from(auditLogs)
+			.where(eq(auditLogs.resourceId, username));
+		expect(audits).toHaveLength(1);
+		expect(audits[0]?.action).toBe("user.sso_email_changed");
+		expect(audits[0]?.diffJson).toEqual({
+			provider_id: pid,
+			from: "old@x.io",
+			to: "new@x.io",
+		});
 	});
 });
 

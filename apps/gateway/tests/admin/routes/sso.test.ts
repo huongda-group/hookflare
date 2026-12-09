@@ -421,6 +421,7 @@ describe("sso callback", () => {
 		expect(sessionCookieOf(res)).not.toBe("");
 		expect(await sessionCount(t.deps)).toBe(1);
 		expect(flowClearOf(res)).toMatch(/Max-Age=0/i);
+		expect(await auditRows(t.deps, email)).toEqual([]);
 	});
 
 	it.each(["bound", "linkable"] as const)(
@@ -471,6 +472,14 @@ describe("sso callback", () => {
 			.where(eq(users.username, email));
 		expect(user?.ssoSubject).toBe("sub-link");
 		expect(user?.passwordHash).toBe(pwHash);
+		const audits = await auditRows(t.deps, email);
+		expect(audits).toHaveLength(1);
+		expect(audits[0].action).toBe("user.sso_linked");
+		expect(audits[0].actor).toBe(email);
+		expect(audits[0].diffJson).toEqual({
+			provider_id: t.providerId,
+			email,
+		});
 	});
 
 	it("refuses provider B until an admin unlinks the account provider A created", async () => {
@@ -575,6 +584,14 @@ describe("sso callback", () => {
 			.from(users)
 			.where(eq(users.username, username));
 		expect(user?.ssoEmail).toBe(newEmail);
+		const audits = await auditRows(t.deps, username);
+		expect(audits).toHaveLength(1);
+		expect(audits[0].action).toBe("user.sso_email_changed");
+		expect(audits[0].diffJson).toEqual({
+			provider_id: t.providerId,
+			from: oldEmail,
+			to: newEmail,
+		});
 	});
 
 	it("creates one user for two concurrent first sign-ins", async () => {

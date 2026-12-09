@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import type { AppBindings } from "../../app";
 import {
-	bindSsoStmt,
+	changeSsoEmailStatements,
 	insertSsoSessionStmt,
+	linkSsoStatements,
 	provisionViewerStatements,
-	refreshSsoEmailStmt,
 	resolveSsoUser,
 } from "../../core/db/sso";
 import { isEmailAllowed } from "../../core/db/sso-providers";
@@ -178,10 +178,12 @@ export function ssoRoutes() {
 			const token = randomToken();
 			const idHash = await sha256Hex(token);
 			if (currentEmail !== verified.email) {
-				const [, inserted] = await db.batch([
-					refreshSsoEmailStmt(db, {
+				const [, , inserted] = await db.batch([
+					...changeSsoEmailStatements(db, {
 						username,
-						email: verified.email,
+						providerId: config.providerId,
+						from: currentEmail,
+						to: verified.email,
 						now: at,
 					}),
 					insertSsoSessionStmt(db, {
@@ -228,7 +230,7 @@ export function ssoRoutes() {
 		}
 		if (resolution.kind === "linkable") {
 			const [bound] = await db.batch([
-				bindSsoStmt(db, {
+				...linkSsoStatements(db, {
 					username: resolution.user.username,
 					providerId: config.providerId,
 					subject: verified.subject,
@@ -270,7 +272,7 @@ export function ssoRoutes() {
 			if (retry.kind === "bound") return succeed(retry.user.username);
 			if (retry.kind === "linkable") {
 				const [bound] = await db.batch([
-					bindSsoStmt(db, {
+					...linkSsoStatements(db, {
 						username: retry.user.username,
 						providerId: config.providerId,
 						subject: verified.subject,
