@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
+import { provenAdminSql } from "./credential";
 import { type Role, type UserRow, users } from "./schema";
 
 export async function getUser(
@@ -25,9 +26,13 @@ export async function listUsers(
 export function updateUserStmt(
 	db: Db,
 	username: string,
-	set: { role?: Role; disabledAt?: number | null; updatedAt: number },
+	set: {
+		role?: Role;
+		disabledAt?: number | null;
+		updatedAt: number;
+	},
 ) {
-	const stillAdmin =
+	const staysEnabledAdmin =
 		(set.role === undefined || set.role === "admin") && set.disabledAt == null;
 	return db
 		.update(users)
@@ -35,9 +40,9 @@ export function updateUserStmt(
 		.where(
 			and(
 				eq(users.username, username),
-				stillAdmin
+				staysEnabledAdmin
 					? undefined
-					: sql`(SELECT count(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL AND password_hash IS NOT NULL AND username <> ${username}) > 0`,
+					: sql`(SELECT count(*) FROM users WHERE ${provenAdminSql} AND username <> ${username}) > 0`,
 			),
 		)
 		.returning();

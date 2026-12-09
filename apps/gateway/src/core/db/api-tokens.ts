@@ -1,6 +1,7 @@
-import { and, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "../../deps";
 import { newId } from "../ids";
+import { canSignInSql } from "./credential";
 import {
 	type ApiTokenRow,
 	apiTokens,
@@ -18,6 +19,24 @@ export type TokenActor = {
 
 export function insertApiTokenStmt(db: Db, row: ApiTokenRow) {
 	return db.insert(apiTokens).values(row);
+}
+
+export function insertApiTokenIfUserCanSignInStmt(db: Db, row: ApiTokenRow) {
+	return db.insert(apiTokens).select(
+		db
+			.select({
+				id: sql<string>`${row.id}`.as("id"),
+				tokenHash: sql<string>`${row.tokenHash}`.as("token_hash"),
+				username: users.username,
+				name: sql<string>`${row.name}`.as("name"),
+				createdAt: sql<number>`${row.createdAt}`.as("created_at"),
+				expiresAt: sql<number | null>`${row.expiresAt}`.as("expires_at"),
+				lastUsedAt: sql<number | null>`${row.lastUsedAt}`.as("last_used_at"),
+				revokedAt: sql<number | null>`${row.revokedAt}`.as("revoked_at"),
+			})
+			.from(users)
+			.where(and(eq(users.username, row.username), canSignInSql)),
+	);
 }
 
 export async function findTokenActor(
@@ -40,7 +59,7 @@ export async function findTokenActor(
 				isNull(apiTokens.revokedAt),
 				or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, now)),
 				isNull(users.disabledAt),
-				isNotNull(users.passwordHash),
+				canSignInSql,
 			),
 		)
 		.get();

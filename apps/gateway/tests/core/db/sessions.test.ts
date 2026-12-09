@@ -1,16 +1,21 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { sessions, users } from "../../../src/core/db/schema";
+import { sessions, settings, users } from "../../../src/core/db/schema";
 import {
 	deleteSessionStmt,
 	deleteUserSessionsStmt,
 	findSessionActor,
+	insertSessionIfPasswordUnchangedStmt,
 	insertSessionStmt,
 	purgeExpiredSessions,
 	SESSION_ABSOLUTE_MS,
 	SESSION_IDLE_MS,
 	touchSessionStmt,
 } from "../../../src/core/db/sessions";
+import {
+	PASSWORD_LOGIN_SETTING,
+	upsertSetting,
+} from "../../../src/core/settings";
 import type { Deps } from "../../../src/deps";
 import { testDeps } from "../../helpers/deps";
 
@@ -221,6 +226,65 @@ describe("purgeExpiredSessions", () => {
 	});
 });
 
+describe("findSessionActor sso", () => {
+	it("finds a session for an SSO-only user with no password", async () => {
+		const deps = clock();
+		const username = `${uid()}@x.io`;
+		const idHash = uid("h");
+		const { ssoProviders, ssoAllowedEmails } = await import(
+			"../../../src/core/db/schema"
+		);
+		const { newId } = await import("../../../src/core/ids");
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
+		const pid = newId("ssp", T0);
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: "P",
+			issuer: `https://p-${crypto.randomUUID().slice(0, 6)}.example.com`,
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: true,
+			createdAt: T0,
+			updatedAt: T0,
+		});
+		const email = "sso-only@x.io";
+		await deps.db
+			.insert(ssoAllowedEmails)
+			.values({ providerId: pid, email, createdAt: T0 });
+		await seedUser(deps, username, {
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: email,
+		});
+		await insertSessionStmt(deps.db, { idHash, username, now: T0 });
+
+		expect(await findSessionActor(deps.db, idHash, T0)).toEqual({
+			username,
+			role: "admin",
+			createdAt: T0,
+			lastSeenAt: T0,
+		});
+	});
+
+	it("still finds no session for a user with neither credential", async () => {
+		const deps = clock();
+		const username = uid();
+		const idHash = uid("h");
+		await seedUser(deps, username, {
+			passwordHash: null,
+			ssoEmail: null,
+		});
+		await insertSessionStmt(deps.db, { idHash, username, now: T0 });
+
+		expect(await findSessionActor(deps.db, idHash, T0)).toBeUndefined();
+	});
+});
+
 describe("cascade", () => {
 	it("removes a user's sessions when the user is deleted", async () => {
 		const deps = clock();
@@ -235,5 +299,56 @@ describe("cascade", () => {
 			.from(sessions)
 			.where(eq(sessions.username, username));
 		expect(rows).toHaveLength(0);
+	});
+});
+
+describe("insertSessionIfPasswordUnchangedStmt", () => {
+	it("inserts a session while the password is unchanged", async () => {
+		const deps = clock();
+		const username = uid();
+		const idHash = uid("h");
+		await seedUser(deps, username);
+		await insertSessionIfPasswordUnchangedStmt(deps.db, {
+			idHash,
+			username,
+			passwordHash: PASSWORD_HASH,
+			now: T0,
+		});
+		const rows = await deps.db
+			.select()
+			.from(sessions)
+			.where(eq(sessions.idHash, idHash));
+		expect(rows).toHaveLength(1);
+	});
+
+	it("inserts nothing while password login is off", async () => {
+		const deps = clock();
+		const username = uid();
+		const idHash = uid("h");
+		await seedUser(deps, username);
+		await upsertSetting(
+			deps.db,
+			PASSWORD_LOGIN_SETTING.key,
+			{ enabled: false },
+			T0,
+		);
+		try {
+			const result = await insertSessionIfPasswordUnchangedStmt(deps.db, {
+				idHash,
+				username,
+				passwordHash: PASSWORD_HASH,
+				now: T0,
+			});
+			expect(result.meta.changes).toBe(0);
+			const rows = await deps.db
+				.select()
+				.from(sessions)
+				.where(eq(sessions.idHash, idHash));
+			expect(rows).toEqual([]);
+		} finally {
+			await deps.db
+				.delete(settings)
+				.where(eq(settings.key, PASSWORD_LOGIN_SETTING.key));
+		}
 	});
 });

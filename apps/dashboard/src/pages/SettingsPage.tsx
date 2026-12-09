@@ -4,12 +4,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/lib/permissions";
 import { AlertsTab } from "./settings/AlertsTab";
 import { RetryDefaultsTab } from "./settings/RetryDefaultsTab";
+import { SsoTab } from "./settings/SsoTab";
 import { StorageTab } from "./settings/StorageTab";
 import { UsersTab } from "./settings/UsersTab";
 
 export const settingsSearch = z.object({
 	tab: z
-		.enum(["retry", "storage", "alerts", "users"])
+		.enum(["retry", "storage", "alerts", "users", "sso"])
 		.default("retry")
 		.catch("retry"),
 });
@@ -29,6 +30,7 @@ export function SettingsPage({
 		storage: canManage,
 		alerts: canManage,
 		users: canUsers,
+		sso: canUsers,
 	} as const;
 	const tab = allowed[search.tab] ? search.tab : "retry";
 	return (
@@ -46,6 +48,7 @@ export function SettingsPage({
 					{canManage && <TabsTrigger value="storage">Storage</TabsTrigger>}
 					{canManage && <TabsTrigger value="alerts">Alerts</TabsTrigger>}
 					{canUsers && <TabsTrigger value="users">Users</TabsTrigger>}
+					{canUsers && <TabsTrigger value="sso">SSO</TabsTrigger>}
 				</TabsList>
 				<TabsContent value="retry">
 					<RetryDefaultsTab />
@@ -63,6 +66,11 @@ export function SettingsPage({
 				{canUsers && (
 					<TabsContent value="users">
 						<UsersTab />
+					</TabsContent>
+				)}
+				{canUsers && (
+					<TabsContent value="sso">
+						<SsoTab />
 					</TabsContent>
 				)}
 			</Tabs>

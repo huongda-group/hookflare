@@ -330,3 +330,162 @@ describe("LoginPage", () => {
 		expect(posted).not.toHaveBeenCalled();
 	});
 });
+
+function ssoState(providers = [{ id: "ssp_1", name: "Fake IdP" }]) {
+	server.use(
+		http.get(apiUrl("/auth/state"), () =>
+			HttpResponse.json({
+				setup_required: false,
+				turnstile_site_key: null,
+				sso_providers: providers,
+			}),
+		),
+	);
+}
+
+describe("LoginPage single sign-on", () => {
+	it("shows one button per provider in order with the next path", async () => {
+		ssoState([
+			{ id: "ssp_b", name: "B IdP" },
+			{ id: "ssp_a", name: "A IdP" },
+		]);
+		renderApp("/login?next=/events");
+		const links = await screen.findAllByRole("link", { name: /Sign in with/ });
+		expect(links.map((l) => l.textContent)).toEqual([
+			"Sign in with B IdP",
+			"Sign in with A IdP",
+		]);
+		expect(links[0]).toHaveAttribute(
+			"href",
+			"/api/admin/v1/auth/sso/ssp_b/start?next=%2Fevents",
+		);
+		const divider = screen.getByText("or");
+		expect(
+			links[0].compareDocumentPosition(divider) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
+	it("hides SSO buttons when the list is empty", async () => {
+		ssoState([]);
+		renderApp("/login");
+		await screen.findByLabelText("Username");
+		expect(
+			screen.queryByRole("link", { name: /sign in with/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it("hides SSO buttons when the key is missing", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: null,
+				}),
+			),
+		);
+		renderApp("/login");
+		await screen.findByLabelText("Username");
+		expect(
+			screen.queryByRole("link", { name: /sign in with/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["sso_failed", "Single sign-on failed. Try again."],
+		[
+			"sso_unavailable",
+			"The identity provider is unavailable. Try again later.",
+		],
+		[
+			"sso_not_allowed",
+			"This email is not allowed to sign in with single sign-on.",
+		],
+		["sso_disabled_user", "This account is disabled."],
+		[
+			"sso_identity_conflict",
+			"This email is linked to a different identity. Ask an admin to reset SSO access.",
+		],
+		["bogus-code", "Single sign-on failed. Try again."],
+	])("shows the message for %s", async (code, text) => {
+		ssoState();
+		renderApp(`/login?sso_error=${code}`);
+		expect(await screen.findByText(text)).toBeInTheDocument();
+	});
+
+	it("replaces the SSO alert with the password error on a failed submit", async () => {
+		ssoState();
+		server.use(
+			http.post(apiUrl("/auth/login"), () =>
+				HttpResponse.json({ error: "invalid_credentials" }, { status: 401 }),
+			),
+		);
+		const { user } = renderApp("/login?sso_error=sso_not_allowed");
+		const ssoText = "This email is not allowed to sign in with single sign-on.";
+		expect(await screen.findByText(ssoText)).toBeInTheDocument();
+		await user.type(await screen.findByLabelText("Username"), "admin");
+		await user.type(screen.getByLabelText("Password"), "wrong-password-xx");
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(
+			await screen.findByText("Invalid username or password"),
+		).toBeInTheDocument();
+		expect(screen.queryByText(ssoText)).not.toBeInTheDocument();
+	});
+});
+
+describe("LoginPage SSO-only", () => {
+	it("hides the password form when password login is off", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: "1x00000000000000000000AA",
+					sso_providers: [{ id: "ssp_1", name: "Fake IdP" }],
+					password_login: false,
+				}),
+			),
+		);
+		renderApp("/login");
+		expect(await screen.findByText(/Fake IdP/)).toBeInTheDocument();
+		expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Sign in" }),
+		).not.toBeInTheDocument();
+		expect(screen.queryByText("or")).not.toBeInTheDocument();
+	});
+
+	it("maps 403 password_login_disabled and keeps the message after the form is hidden", async () => {
+		let passwordLogin = true;
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: null,
+					sso_providers: [],
+					password_login: passwordLogin,
+				}),
+			),
+			http.post(apiUrl("/auth/login"), () => {
+				passwordLogin = false;
+				return HttpResponse.json(
+					{ error: "password_login_disabled" },
+					{ status: 403 },
+				);
+			}),
+		);
+		const { user } = renderApp("/login");
+		await user.type(await screen.findByLabelText("Username"), "admin");
+		await user.type(screen.getByLabelText("Password"), "correct-horse-battery");
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		expect(
+			await screen.findByText("Password sign-in is disabled. Use SSO."),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(screen.queryByLabelText("Username")).not.toBeInTheDocument(),
+		);
+		expect(
+			screen.getByText("Password sign-in is disabled. Use SSO."),
+		).toBeInTheDocument();
+	});
+});

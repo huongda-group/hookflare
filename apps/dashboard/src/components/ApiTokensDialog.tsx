@@ -14,10 +14,19 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/forms";
 
 const path = (username: string) => `/users/${encodeURIComponent(username)}`;
+
+const CANNOT_SIGN_IN =
+	"This user cannot sign in, so they cannot get an API token. With SSO only on, they must sign in with SSO first.";
+
+function createErrorText(err: unknown): string {
+	return err instanceof ApiError && err.code === "user_has_no_password"
+		? CANNOT_SIGN_IN
+		: errorText(err);
+}
 
 export function ApiTokensDialog({
 	username,
@@ -56,7 +65,7 @@ export function ApiTokensDialog({
 			setSecret(created.token);
 			await refresh();
 		} catch (err) {
-			setCreateError(errorText(err));
+			setCreateError(createErrorText(err));
 		} finally {
 			setCreating(false);
 		}

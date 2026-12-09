@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashPassword, verifyPassword } from "../../../src/admin/auth/password";
 import { TURNSTILE_TEST_SECRET } from "../../../src/admin/auth/turnstile";
 import { createApp } from "../../../src/app";
@@ -7,9 +7,16 @@ import {
 	apiTokens,
 	auditLogs,
 	sessions,
+	settings,
+	ssoAllowedEmails,
+	ssoProviders,
 	users,
 } from "../../../src/core/db/schema";
 import { getUser } from "../../../src/core/db/users";
+import {
+	PASSWORD_LOGIN_SETTING,
+	upsertSetting,
+} from "../../../src/core/settings";
 import type { Deps } from "../../../src/deps";
 import { testDeps } from "../../helpers/deps";
 import { denyAllLimiter, testEnv } from "../../helpers/env";
@@ -29,7 +36,24 @@ beforeEach(async () => {
 	await shared.db.delete(sessions);
 	await shared.db.delete(apiTokens);
 	await shared.db.delete(users);
+	await shared.db.delete(ssoAllowedEmails);
+	await shared.db.delete(ssoProviders);
 });
+
+afterEach(async () => {
+	await shared.db
+		.delete(settings)
+		.where(eq(settings.key, PASSWORD_LOGIN_SETTING.key));
+});
+
+function disablePasswordLogin(deps: Deps) {
+	return upsertSetting(
+		deps.db,
+		PASSWORD_LOGIN_SETTING.key,
+		{ enabled: false },
+		deps.now(),
+	);
+}
 
 type RequestOpts = {
 	body?: unknown;
@@ -102,13 +126,99 @@ function recordingLimiter() {
 }
 
 describe("GET /auth/state", () => {
-	it("reports setup required on an empty DB", async () => {
+	it("reports setup required on an empty DB with no providers", async () => {
 		const deps = testDeps();
 		const res = await request(deps, "GET", "/auth/state");
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({
 			setup_required: true,
 			turnstile_site_key: null,
+			sso_providers: [],
+			password_login: true,
+		});
+	});
+
+	it("reports password_login false when the setting is off", async () => {
+		const deps = testDeps();
+		await disablePasswordLogin(deps);
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toMatchObject({ password_login: false });
+	});
+
+	it("lists only enabled providers sorted by name", async () => {
+		const deps = testDeps();
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
+		const { newId } = await import("../../../src/core/ids");
+		const now = deps.now();
+		const ids: Record<string, string> = {};
+		for (const [name, enabled] of [
+			["Zulu", true],
+			["Alpha", true],
+			["Middle", false],
+		] as const) {
+			const id = newId("ssp", now);
+			ids[name] = id;
+			const sealed = await sealClientSecret(deps.env, id, "s3cr3t");
+			await deps.db.insert(ssoProviders).values({
+				id,
+				name,
+				issuer: `https://${name.toLowerCase()}.example.com`,
+				clientId: "cid",
+				clientSecretEnc: sealed.clientSecretEnc,
+				clientSecretFingerprint: sealed.clientSecretFingerprint,
+				enabled,
+				createdAt: now,
+				updatedAt: now,
+			});
+		}
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toEqual({
+			setup_required: true,
+			turnstile_site_key: null,
+			sso_providers: [
+				{ id: ids.Alpha, name: "Alpha" },
+				{ id: ids.Zulu, name: "Zulu" },
+			],
+			password_login: true,
+		});
+	});
+
+	it("keeps setup closed for an SSO-bound user of a disabled provider", async () => {
+		const deps = testDeps();
+		const { newId } = await import("../../../src/core/ids");
+		const { sealClientSecret } = await import(
+			"../../../src/core/sso-providers"
+		);
+		const now = deps.now();
+		const pid = newId("ssp", now);
+		const sealed = await sealClientSecret(deps.env, pid, "s3cr3t");
+		await deps.db.insert(ssoProviders).values({
+			id: pid,
+			name: "Off",
+			issuer: "https://off.example.com",
+			clientId: "cid",
+			clientSecretEnc: sealed.clientSecretEnc,
+			clientSecretFingerprint: sealed.clientSecretFingerprint,
+			enabled: false,
+			createdAt: now,
+			updatedAt: now,
+		});
+		await seedUser(deps, {
+			username: "bound@x.io",
+			role: "admin",
+			passwordHash: null,
+			ssoProviderId: pid,
+			ssoSubject: "sub-1",
+			ssoEmail: "bound@x.io",
+		});
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toEqual({
+			setup_required: false,
+			turnstile_site_key: null,
+			sso_providers: [],
+			password_login: true,
 		});
 	});
 
@@ -119,21 +229,49 @@ describe("GET /auth/state", () => {
 		expect(await res.json()).toEqual({
 			setup_required: true,
 			turnstile_site_key: null,
+			sso_providers: [],
+			password_login: true,
 		});
 	});
 
-	it("reports setup closed and exposes the site key once a password exists", async () => {
-		const deps = testDeps({
-			env: testEnv({
-				TURNSTILE_SITE_KEY: "site-key",
-				TURNSTILE_SECRET_KEY: "secret",
-			}),
-		});
+	it("reports setup closed once a password exists", async () => {
+		const deps = testDeps();
 		await seedAdmin(deps);
 		const res = await request(deps, "GET", "/auth/state");
 		expect(await res.json()).toEqual({
 			setup_required: false,
-			turnstile_site_key: "site-key",
+			turnstile_site_key: null,
+			sso_providers: [],
+			password_login: true,
+		});
+		const setup = await request(deps, "POST", "/auth/setup", {
+			body: { username: "another-admin", password: PASSWORD },
+		});
+		expect(setup.status).toBe(409);
+		expect(await setup.json()).toEqual({ error: "setup_closed" });
+	});
+
+	it("lets password setup succeed on a fresh DB", async () => {
+		const deps = testDeps();
+		const res = await request(deps, "POST", "/auth/setup", {
+			body: { username: "admin", password: PASSWORD },
+		});
+		expect(res.status).toBe(201);
+	});
+
+	it("exposes the Turnstile site key in state when on", async () => {
+		const deps = testDeps({
+			env: testEnv({
+				TURNSTILE_SITE_KEY: "site",
+				TURNSTILE_SECRET_KEY: "secret",
+			}),
+		});
+		const res = await request(deps, "GET", "/auth/state");
+		expect(await res.json()).toEqual({
+			setup_required: true,
+			turnstile_site_key: "site",
+			sso_providers: [],
+			password_login: true,
 		});
 	});
 });
@@ -290,6 +428,29 @@ describe("POST /auth/setup", () => {
 });
 
 describe("POST /auth/login", () => {
+	it("returns 403 password_login_disabled before parsing the body", async () => {
+		const deps = testDeps();
+		await seedAdmin(deps);
+		await disablePasswordLogin(deps);
+		const res = await request(deps, "POST", "/auth/login", {
+			rawBody: "not json",
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "password_login_disabled" });
+		expect(res.headers.get("set-cookie")).toBeNull();
+	});
+
+	it("still checks origin first while password login is off", async () => {
+		const deps = testDeps();
+		await disablePasswordLogin(deps);
+		const res = await request(deps, "POST", "/auth/login", {
+			origin: "https://evil.example.com",
+			rawBody: "not json",
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "bad_origin" });
+	});
+
 	it("sets a Secure, HttpOnly, SameSite=Strict session cookie", async () => {
 		const deps = testDeps();
 		await seedAdmin(deps);
@@ -320,6 +481,22 @@ describe("POST /auth/login", () => {
 		});
 		expect(res.status).toBe(401);
 		expect(await res.json()).toEqual({ error: "invalid_credentials" });
+		expect(res.headers.get("set-cookie")).toBeNull();
+		expect(await deps.db.select().from(sessions)).toEqual([]);
+	});
+
+	it("refuses a login whose session insert races with turning password login off", async () => {
+		const deps = testDeps();
+		await seedAdmin(deps);
+		deriveSpy.mockImplementationOnce(async (...args) => {
+			await disablePasswordLogin(deps);
+			return realDeriveBits(...args);
+		});
+		const res = await request(deps, "POST", "/auth/login", {
+			body: { username: "admin", password: PASSWORD },
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "password_login_disabled" });
 		expect(res.headers.get("set-cookie")).toBeNull();
 		expect(await deps.db.select().from(sessions)).toEqual([]);
 	});

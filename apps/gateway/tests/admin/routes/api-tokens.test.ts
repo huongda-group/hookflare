@@ -6,7 +6,14 @@ import { sha256Hex } from "../../../src/admin/auth/secrets";
 import { apiTokenRoutes } from "../../../src/admin/routes/api-tokens";
 import type { AppBindings } from "../../../src/app";
 import { createApp } from "../../../src/app";
-import { apiTokens, users } from "../../../src/core/db/schema";
+import {
+	apiTokens,
+	auditLogs,
+	ssoAllowedEmails,
+	ssoProviders,
+	users,
+} from "../../../src/core/db/schema";
+import { newId } from "../../../src/core/ids";
 import type { Deps } from "../../../src/deps";
 import {
 	adminApp,
@@ -30,6 +37,38 @@ function withBearer(deps: Deps, token: string, path = "/me") {
 		},
 		deps.env,
 	);
+}
+
+async function seedSsoBoundUser(deps: Deps) {
+	const at = deps.now();
+	const providerId = newId("ssp", at);
+	const suffix = crypto.randomUUID().slice(0, 8);
+	const email = `sso-${suffix}@x.io`;
+	await deps.db.insert(ssoProviders).values({
+		id: providerId,
+		name: `P-${suffix}`,
+		issuer: `https://idp-${suffix}.example.com`,
+		clientId: "cid",
+		clientSecretEnc: "enc",
+		clientSecretFingerprint: "fp",
+		enabled: true,
+		createdAt: at,
+		updatedAt: at,
+	});
+	await deps.db
+		.insert(ssoAllowedEmails)
+		.values({ providerId, email, createdAt: at });
+	await deps.db.insert(users).values({
+		username: email,
+		role: "viewer",
+		passwordHash: null,
+		ssoProviderId: providerId,
+		ssoSubject: `sub-${suffix}`,
+		ssoEmail: email,
+		createdAt: at,
+		updatedAt: at,
+	});
+	return { username: email, providerId };
 }
 
 async function withUser(deps: Deps, role: "viewer" | "operator" = "viewer") {
@@ -331,6 +370,71 @@ describe("/users/:username/tokens", () => {
 				.where(eq(apiTokens.username, username)),
 		).toEqual([]);
 	});
+
+	it("an SSO-bound allowlisted user (no password) gets a token", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const { username } = await seedSsoBoundUser(deps);
+		const res = await api.request("POST", `/users/${username}/tokens`, {
+			name: "ci",
+		});
+		expect(res.status).toBe(201);
+		const body = (await res.json()) as CreatedApiToken;
+		expect(body.username).toBe(username);
+		expect(body.token).toMatch(/^hf_/);
+	});
+
+	it("refuses a token for an SSO-bound user whose email was removed from the allowlist", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const { username, providerId } = await seedSsoBoundUser(deps);
+		await deps.db
+			.delete(ssoAllowedEmails)
+			.where(eq(ssoAllowedEmails.providerId, providerId));
+		const res = await api.request("POST", `/users/${username}/tokens`, {
+			name: "ci",
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "user_has_no_password" });
+		expect(
+			await deps.db
+				.select()
+				.from(apiTokens)
+				.where(eq(apiTokens.username, username)),
+		).toEqual([]);
+	});
+
+	it("refuses a token when the user loses sign-in right before the insert", async () => {
+		const deps = testDeps();
+		const api = await adminApp(deps, { role: "admin" });
+		const { username, providerId } = await seedSsoBoundUser(deps);
+		const createdAudits = async () =>
+			(
+				await deps.db
+					.select()
+					.from(auditLogs)
+					.where(eq(auditLogs.action, "api_token.created"))
+			).length;
+		const auditsBefore = await createdAudits();
+		beforeNextBatch(deps, () =>
+			deps.db
+				.delete(ssoAllowedEmails)
+				.where(eq(ssoAllowedEmails.providerId, providerId)),
+		);
+		const res = await api.request("POST", `/users/${username}/tokens`, {
+			name: "ci",
+		});
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "user_has_no_password" });
+		expect(
+			await deps.db
+				.select()
+				.from(apiTokens)
+				.where(eq(apiTokens.username, username)),
+		).toEqual([]);
+		expect(await createdAudits()).toBe(auditsBefore);
+	});
+
 	it("rejects an invalid create body with 400 and stores nothing", async () => {
 		const deps = testDeps();
 		const { api, username } = await withUser(deps);

@@ -37,7 +37,7 @@ Handlers and jobs receive `db`, `queue`, `payloads`, `backups`, `fetch`, `resolv
 
 D1 is authoritative for delivery state and attempt budget. Conditional leases prevent duplicate queue messages from causing concurrent writes; lease fencing prevents stale workers from committing attempts. Durable persistence precedes ingress acceptance. Secrets are encrypted at rest and redacted in API responses.
 
-Use the schema and migration files below for table and column names. See [migration safety](runbook.md#migrations) for compatibility across releases.
+Use the schema and migration files below for table and column names. SSO flow state lives in a short-lived sealed cookie; users carry optional SSO identity columns alongside the password hash. See [single sign-on](sso.md). See [migration safety](runbook.md#migrations) for compatibility across releases.
 
 ## Ideas, boundaries, and open work
 

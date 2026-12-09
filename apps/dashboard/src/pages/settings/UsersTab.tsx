@@ -24,10 +24,11 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/forms";
 import { useMe } from "@/lib/permissions";
 import { qk } from "@/lib/queries/keys";
+import { ssoErrorText } from "./ssoErrorText";
 
 type Pending = {
 	username: string;
@@ -46,6 +47,9 @@ export function UsersTab() {
 	const [adding, setAdding] = useState(false);
 	const [pending, setPending] = useState<Pending | null>(null);
 	const [resetUser, setResetUser] = useState<string | null>(null);
+	const [unlinking, setUnlinking] = useState<string | null>(null);
+	const [unlinkError, setUnlinkError] = useState<string | null>(null);
+	const [unlinkBusy, setUnlinkBusy] = useState(false);
 	const [tokensUser, setTokensUser] = useState<string | null>(null);
 	const tokensButton = (name: string) => (
 		<Button
@@ -81,6 +85,20 @@ export function UsersTab() {
 			setAddError(errorText(err));
 		} finally {
 			setAdding(false);
+		}
+	};
+	const addReady = !adding && username.trim() !== "" && password !== "";
+	const unlink = async (name: string) => {
+		setUnlinkBusy(true);
+		setUnlinkError(null);
+		try {
+			await api.post(`/users/${encodeURIComponent(name)}/sso/unlink`, {});
+			setUnlinking(null);
+			await refresh();
+		} catch (err) {
+			setUnlinkError(ssoErrorText(err, "Could not unlink SSO. Try again."));
+		} finally {
+			setUnlinkBusy(false);
 		}
 	};
 	return (
@@ -125,10 +143,7 @@ export function UsersTab() {
 								))}
 							</SelectContent>
 						</Select>
-						<Button
-							onClick={() => void add()}
-							disabled={adding || !username.trim() || !password}
-						>
+						<Button onClick={() => void add()} disabled={!addReady}>
 							Add user
 						</Button>
 					</div>
@@ -178,9 +193,14 @@ export function UsersTab() {
 					{
 						header: "Status",
 						cell: (u) => (
-							<span className="inline-flex items-center gap-2">
+							<span className="inline-flex flex-wrap items-center gap-2">
 								<StatusBadge status={u.disabled_at ? "disabled" : "active"} />
 								{u.disabled_at !== null && <TimeText ms={u.disabled_at} />}
+								{u.sso ? (
+									<span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-secondary px-2 py-1 text-[11px] font-medium whitespace-nowrap text-foreground">
+										SSO · {u.sso.provider_name} · {u.sso.email}
+									</span>
+								) : null}
 							</span>
 						),
 					},
@@ -199,6 +219,19 @@ export function UsersTab() {
 									>
 										Reset password
 									</Button>
+									{u.sso ? (
+										<Button
+											variant="outline"
+											size="sm"
+											aria-label={`Unlink SSO for ${u.username}`}
+											onClick={() => {
+												setUnlinkError(null);
+												setUnlinking(u.username);
+											}}
+										>
+											Unlink SSO
+										</Button>
+									) : null}
 									{tokensButton(u.username)}
 									{u.disabled_at ? (
 										<Button
@@ -238,41 +271,74 @@ export function UsersTab() {
 					},
 				]}
 			/>
-			<ConfirmDialog
-				open={pending !== null}
-				onOpenChange={(o) => {
-					/* istanbul ignore else -- @preserve */
-					if (!o) setPending(null);
-				}}
-				title={pending?.title ?? ""}
-				description="The change applies on the user's next request."
-				confirmLabel={pending?.label ?? "Confirm"}
-				destructive={pending?.body.disabled === true}
-				onConfirm={async (reason) => {
-					/* istanbul ignore if -- @preserve */
-					if (!pending) return;
-					await api.patch(`/users/${encodeURIComponent(pending.username)}`, {
-						...pending.body,
-						...(reason ? { reason } : {}),
-					});
-					await refresh();
-				}}
-			/>
-			<ResetPasswordDialog
-				username={resetUser}
-				onOpenChange={(o) => {
-					/* istanbul ignore else -- @preserve */
-					if (!o) setResetUser(null);
-				}}
-			/>
+			{pending !== null && (
+				<ConfirmDialog
+					open
+					onOpenChange={() => setPending(null)}
+					title={pending.title}
+					description="The change applies on the user's next request."
+					confirmLabel={pending.label}
+					destructive={pending.body.disabled === true}
+					onConfirm={async (reason) => {
+						await api.patch(`/users/${encodeURIComponent(pending.username)}`, {
+							...pending.body,
+							...(reason ? { reason } : {}),
+						});
+						await refresh();
+					}}
+				/>
+			)}
+			{resetUser !== null && (
+				<ResetPasswordDialog
+					username={resetUser}
+					onOpenChange={() => setResetUser(null)}
+				/>
+			)}
+			{unlinking !== null && (
+				<Dialog
+					open
+					onOpenChange={() => {
+						setUnlinking(null);
+						setUnlinkError(null);
+					}}
+				>
+					<DialogContent>
+						<DialogHeader>
+							<DialogTitle>{`Unlink SSO for ${unlinking}?`}</DialogTitle>
+						</DialogHeader>
+						<p className="text-sm text-muted-foreground">
+							The user loses SSO access and is signed out.
+						</p>
+						{unlinkError ? (
+							<p className="text-sm text-failure">{unlinkError}</p>
+						) : null}
+						<DialogFooter>
+							<Button
+								variant="outline"
+								onClick={() => {
+									setUnlinking(null);
+									setUnlinkError(null);
+								}}
+							>
+								Cancel
+							</Button>
+							<Button
+								disabled={unlinkBusy}
+								onClick={() => {
+									void unlink(unlinking);
+								}}
+							>
+								Unlink
+							</Button>
+						</DialogFooter>
+					</DialogContent>
+				</Dialog>
+			)}
 			{tokensUser !== null && (
 				<ApiTokensDialog
 					username={tokensUser}
 					open
-					onOpenChange={(o) => {
-						/* istanbul ignore else -- @preserve */
-						if (!o) setTokensUser(null);
-					}}
+					onOpenChange={() => setTokensUser(null)}
 				/>
 			)}
 		</div>
@@ -283,7 +349,7 @@ function ResetPasswordDialog({
 	username,
 	onOpenChange,
 }: {
-	username: string | null;
+	username: string;
 	onOpenChange: (o: boolean) => void;
 }) {
 	const [password, setPassword] = useState("");
@@ -298,8 +364,6 @@ function ResetPasswordDialog({
 		onOpenChange(false);
 	};
 	const reset = async () => {
-		/* istanbul ignore if -- @preserve */
-		if (!username) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -316,13 +380,7 @@ function ResetPasswordDialog({
 	return (
 		<DirtyFormGuard dirty={dirty}>
 			{(requestClose) => (
-				<Dialog
-					open={username !== null}
-					onOpenChange={(o) => {
-						/* istanbul ignore else -- @preserve */
-						if (!o) requestClose(close);
-					}}
-				>
+				<Dialog open onOpenChange={() => requestClose(close)}>
 					<DialogContent>
 						<DialogHeader>
 							<DialogTitle>Reset password for {username}</DialogTitle>

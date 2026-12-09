@@ -22,6 +22,7 @@ type Props = {
 	destructive?: boolean;
 	showReason?: boolean;
 	onConfirm: (reason?: string) => Promise<unknown>;
+	errorMessage?: (err: unknown) => string;
 };
 
 export function ConfirmDialog({
@@ -47,6 +48,7 @@ function ConfirmForm({
 	destructive,
 	showReason = true,
 	onConfirm,
+	errorMessage = errorText,
 }: Omit<Props, "open" | "onCloseAutoFocus">) {
 	const [reason, setReason] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -82,7 +84,7 @@ function ConfirmForm({
 							await onConfirm(reason.trim() || undefined);
 							onOpenChange(false);
 						} catch (err) {
-							setError(errorText(err));
+							setError(errorMessage(err));
 						} finally {
 							setBusy(false);
 						}

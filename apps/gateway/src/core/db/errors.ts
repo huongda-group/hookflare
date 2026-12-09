@@ -11,3 +11,9 @@ function messages(err: unknown): string[] {
 export function isUniqueViolation(err: unknown): boolean {
 	return messages(err).some((m) => m.includes("UNIQUE constraint failed"));
 }
+
+export function isLastAdminGuardViolation(err: unknown): boolean {
+	return messages(err).some((m) =>
+		m.includes("NOT NULL constraint failed: settings.value_json"),
+	);
+}

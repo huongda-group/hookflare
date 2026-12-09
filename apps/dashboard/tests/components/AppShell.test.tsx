@@ -236,6 +236,36 @@ describe("AppShell", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("shows SSO copy when password changes are refused while SSO-only", async () => {
+		server.use(
+			http.post(apiUrl("/me/password"), () =>
+				HttpResponse.json(
+					{ error: "password_login_disabled" },
+					{ status: 403 },
+				),
+			),
+		);
+		const { user } = renderApp("/");
+		await screen.findByText("admin@example.com");
+		await selectAccountAction(user, "Change password");
+		await user.type(
+			await screen.findByLabelText("Current password"),
+			"old-password-is-long",
+		);
+		await user.type(
+			screen.getByLabelText("New password"),
+			"a-brand-new-password",
+		);
+		await user.type(
+			screen.getByLabelText("Confirm new password"),
+			"a-brand-new-password",
+		);
+		await user.click(screen.getByRole("button", { name: "Save password" }));
+		expect(
+			await screen.findByText("Password sign-in is disabled. Use SSO."),
+		).toBeInTheDocument();
+	});
+
 	it("preserves leading/trailing spaces in the new password", async () => {
 		const changed = vi.fn();
 		server.use(
@@ -456,6 +486,80 @@ describe("AppShell", () => {
 		);
 		expect(
 			await screen.findByRole("menuitem", { name: "Change password" }),
+		).toBeInTheDocument();
+	});
+
+	it("shows generic SSO text when no provider name", async () => {
+		server.use(
+			http.get(apiUrl("/me"), () =>
+				HttpResponse.json({
+					...meFor("viewer"),
+					has_password: false,
+					sso_provider_name: null,
+				}),
+			),
+		);
+		const { user } = renderApp("/");
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Account: viewer@example.com, viewer",
+			}),
+		);
+		const menu = await screen.findByRole("menu");
+		expect(within(menu).getByText("You sign in with SSO.")).toBeInTheDocument();
+	});
+
+	it("shows SSO sign-in text without a password form for SSO users", async () => {
+		server.use(
+			http.get(apiUrl("/me"), () =>
+				HttpResponse.json({
+					...meFor("viewer"),
+					has_password: false,
+					sso_provider_name: "Acme",
+				}),
+			),
+		);
+		const { user } = renderApp("/");
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Account: viewer@example.com, viewer",
+			}),
+		);
+		const menu = await screen.findByRole("menu");
+		expect(within(menu).getByText("Signs in with Acme")).toBeInTheDocument();
+		expect(
+			within(menu).queryByRole("menuitem", { name: "Change password" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("hides Change password while SSO-only", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: false,
+					turnstile_site_key: null,
+					sso_providers: [],
+					password_login: false,
+				}),
+			),
+		);
+		const { user } = renderApp("/", { role: "viewer" });
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Account: viewer@example.com, viewer",
+			}),
+		);
+		const menu = await screen.findByRole("menu");
+		expect(
+			within(menu).queryByRole("menuitem", { name: "Change password" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("keeps the password form for password users", async () => {
+		const { user } = renderApp("/", { role: "viewer" });
+		await selectAccountAction(user, "Change password");
+		expect(
+			await screen.findByRole("dialog", { name: "Change password" }),
 		).toBeInTheDocument();
 	});
 	it("hides every navigation group from an account without events.read", async () => {
