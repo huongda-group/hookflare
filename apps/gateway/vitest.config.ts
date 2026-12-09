@@ -17,6 +17,8 @@ export default defineConfig({
 						TEST_MIGRATIONS: migrations,
 						SECRETS_KEY: TEST_SECRETS_KEY,
 						SECRETS_KEY_PREVIOUS: TEST_SECRETS_KEY_PREVIOUS,
+						TURNSTILE_SITE_KEY: "",
+						TURNSTILE_SECRET_KEY: "",
 					},
 				},
 			};
