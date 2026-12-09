@@ -60,6 +60,8 @@ export function LoginPage({ next }: { next?: string }) {
 		? (SSO_ERROR_COPY[ssoError] ?? SSO_ERROR_COPY.sso_failed)
 		: null;
 	const siteKey = state?.turnstile_site_key ?? null;
+	const passwordLoginOff = state?.password_login === false;
+	const blocked = authPending || authFailed;
 	const [token, setToken] = useState<string | null>(null);
 	const [resetKey, setResetKey] = useState(0);
 	const [error, setError] = useState<string | null>(null);
@@ -102,8 +104,6 @@ export function LoginPage({ next }: { next?: string }) {
 			focusFirstInvalidField(FIELD_IDS, (name) => name in submitErrors);
 		},
 	);
-	const passwordLoginOff = state?.password_login === false;
-	const blocked = authPending || authFailed;
 	return (
 		<AuthLayout
 			title="Sign in to Hookflare"
@@ -135,11 +135,13 @@ export function LoginPage({ next }: { next?: string }) {
 							next={next ?? "/"}
 						/>
 					))}
-					<div className="flex items-center gap-3">
-						<Separator className="flex-1" />
-						<span className="text-sm text-muted-foreground">or</span>
-						<Separator className="flex-1" />
-					</div>
+					{passwordLoginOff ? null : (
+						<div className="flex items-center gap-3">
+							<Separator className="flex-1" />
+							<span className="text-sm text-muted-foreground">or</span>
+							<Separator className="flex-1" />
+						</div>
+					)}
 				</div>
 			) : null}
 			{ssoAlert ? (

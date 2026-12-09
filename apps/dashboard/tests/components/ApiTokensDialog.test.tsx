@@ -220,7 +220,7 @@ describe("ApiTokensDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Create token" }));
 		expect(
 			await screen.findByText(
-				"This user cannot sign in, so they cannot get an API token. With Require SSO sign-in on, they must sign in with SSO first.",
+				"This user cannot sign in, so they cannot get an API token. With SSO only on, they must sign in with SSO first.",
 			),
 		).toBeInTheDocument();
 	});

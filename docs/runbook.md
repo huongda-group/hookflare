@@ -173,11 +173,11 @@ Start with `/healthz`, the latest deploy record, and `pnpm exec wrangler tail --
 
 ### Account lockout
 
-If any admin session/token works, reset the target password or correct their role or disabled state in Settings → Users, and fix SSO providers and their email allowlists in Settings → SSO. Admin password resets, removing an address from an allowlist, disabling or deleting a provider, and Unlink SSO in Settings → Users revoke the affected users' sessions and API tokens; reissue automation credentials deliberately. Unlinking or deleting a provider unbinds the old identity, and only enabled admins with a password (only while password login is allowed, not while Require SSO sign-in is on) or live SSO access count toward the last-admin rule, so the dashboard refuses a change that would leave no admin able to sign in.
+If any admin session/token works, reset the target password or correct their role or disabled state in Settings → Users, and fix SSO providers and their email allowlists in Settings → SSO. Admin password resets, removing an address from an allowlist, disabling or deleting a provider, and Unlink SSO in Settings → Users revoke the affected users' sessions and API tokens; reissue automation credentials deliberately. Unlinking or deleting a provider unbinds the old identity, and only enabled admins with a password (only while password login is allowed, not while SSO only is on) or live SSO access count toward the last-admin rule, so the dashboard refuses a change that would leave no admin able to sign in.
 
-If the provider is temporarily down, password users keep working and SSO users wait; do not reconfigure anything. While Require SSO sign-in is on, password users cannot sign in either.
+If the provider is temporarily down, password users keep working and SSO users wait; do not reconfigure anything. While SSO only is on, password users cannot sign in either.
 
-**Break-glass when SSO-only mode locks everyone out (verify on staging in drill).** If Require SSO sign-in is on and the identity provider is unusable, delete the setting row so password login is allowed again. If no admin still has a known password, write one with the `set-password.sql` script in the paragraph below that begins "If no admin can sign in", then sign in with it. Sessions and API tokens revoked when the mode was turned on stay revoked.
+**Break-glass when SSO-only mode locks everyone out (verify on staging in drill).** If SSO only is on and the identity provider is unusable, delete the setting row so password login is allowed again. If no admin still has a known password, write one with the `set-password.sql` script in the paragraph below that begins "If no admin can sign in", then sign in with it. Sessions and API tokens revoked when the mode was turned on stay revoked.
 
 ```bash
 pnpm exec wrangler d1 execute DB --remote --config apps/gateway/wrangler.jsonc --command "DELETE FROM settings WHERE key = 'password_login'"

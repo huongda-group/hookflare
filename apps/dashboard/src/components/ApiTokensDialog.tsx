@@ -20,7 +20,7 @@ import { errorText } from "@/lib/forms";
 const path = (username: string) => `/users/${encodeURIComponent(username)}`;
 
 const CANNOT_SIGN_IN =
-	"This user cannot sign in, so they cannot get an API token. With Require SSO sign-in on, they must sign in with SSO first.";
+	"This user cannot sign in, so they cannot get an API token. With SSO only on, they must sign in with SSO first.";
 
 function createErrorText(err: unknown): string {
 	return err instanceof ApiError && err.code === "user_has_no_password"

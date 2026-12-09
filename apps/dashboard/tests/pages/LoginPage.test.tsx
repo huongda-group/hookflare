@@ -452,6 +452,7 @@ describe("LoginPage SSO-only", () => {
 		expect(
 			screen.queryByRole("button", { name: "Sign in" }),
 		).not.toBeInTheDocument();
+		expect(screen.queryByText("or")).not.toBeInTheDocument();
 	});
 
 	it("maps 403 password_login_disabled and keeps the message after the form is hidden", async () => {

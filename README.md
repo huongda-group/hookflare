@@ -74,9 +74,8 @@ pnpm install
 cp apps/gateway/.dev.vars.example apps/gateway/.dev.vars
 # Set SECRETS_KEY to the output of: openssl rand -base64 32
 # (the Turnstile test keys already have usable defaults.)
-pnpm build              # builds the dashboard (without it, / shows a "Dashboard not built" placeholder)
 pnpm db:migrate:local   # applies migrations to local D1
-pnpm dev                # gateway on http://localhost:8787 (admin API + built dashboard)
+pnpm dev                # builds the dashboard, then serves the gateway on http://localhost:8787 (admin API + dashboard)
 ```
 
 Open http://localhost:8787, create the first admin on the onboarding page (setup needs no token and closes after the first admin is created), then create the first project when the dashboard asks for it. Local D1, R2, Queues, Durable Objects, and Workflows are all simulated by `wrangler dev`.
