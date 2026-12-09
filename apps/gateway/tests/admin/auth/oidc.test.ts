@@ -283,6 +283,73 @@ describe("exchangeAndVerify happy paths", () => {
 	);
 });
 
+describe("exchangeAndVerify client authentication and claim forms", () => {
+	it("form-urlencodes client credentials before Basic encoding", async () => {
+		const fake = await createFakeIdp();
+		const config = configFor(fake.issuer, {
+			clientSecret: "p+s%:w d/\u00e9",
+		});
+		const provider = (await loadProvider(
+			fake.fetch,
+			config,
+			NOW,
+		)) as OidcProvider;
+		const idToken = await fake.signIdToken(validClaims(fake.issuer, "n"));
+		let seenAuth: string | null = null;
+		fake.setTokenResponse((req: Request) => {
+			seenAuth = req.headers.get("authorization");
+			return new Response(JSON.stringify({ id_token: idToken }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		});
+		const result = await exchangeAndVerify(fake.fetch, provider, config, {
+			code: "c",
+			redirectUri: "https://app.example.com/cb",
+			verifier: "v",
+			nonce: "n",
+			now: NOW,
+		});
+		expect(result.ok).toBe(true);
+		expect(seenAuth).toBe(
+			`Basic ${btoa(`${CLIENT_ID}:p%2Bs%25%3Aw+d%2F%C3%A9`)}`,
+		);
+	});
+
+	it("accepts email_verified sent as the string true", async () => {
+		const fake = await createFakeIdp();
+		const config = configFor(fake.issuer);
+		const provider = (await loadProvider(
+			fake.fetch,
+			config,
+			NOW,
+		)) as OidcProvider;
+		const idToken = await fake.signIdToken({
+			...validClaims(fake.issuer, "n"),
+			email_verified: "true",
+		});
+		fake.setTokenResponse(
+			new Response(JSON.stringify({ id_token: idToken }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			}),
+		);
+		await expect(
+			exchangeAndVerify(fake.fetch, provider, config, {
+				code: "c",
+				redirectUri: "https://app.example.com/cb",
+				verifier: "v",
+				nonce: "n",
+				now: NOW,
+			}),
+		).resolves.toEqual({
+			ok: true,
+			subject: "sub-alice",
+			email: "alice@x.com",
+		});
+	});
+});
+
 describe("exchangeAndVerify invalid", () => {
 	const badClaimCases: Array<{
 		name: string;
@@ -322,6 +389,12 @@ describe("exchangeAndVerify invalid", () => {
 			name: "email_verified false",
 			mutate: (c) => {
 				c.email_verified = false;
+			},
+		},
+		{
+			name: "email_verified string false",
+			mutate: (c) => {
+				c.email_verified = "false";
 			},
 		},
 		{

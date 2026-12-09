@@ -123,6 +123,18 @@ export async function pkcePair(): Promise<{
 	return { verifier, challenge: base64Url(new Uint8Array(digest)) };
 }
 
+function formUrlEncode(value: string): string {
+	return encodeURIComponent(value).replace(/%20/g, "+");
+}
+
+function basicClientCredentials(config: OidcClientConfig): string {
+	return `Basic ${btoa(`${formUrlEncode(config.clientId)}:${formUrlEncode(config.clientSecret)}`)}`;
+}
+
+function isEmailVerifiedClaim(value: unknown): boolean {
+	return value === true || value === "true";
+}
+
 export function authorizationUrl(
 	provider: OidcProvider,
 	config: OidcClientConfig,
@@ -173,7 +185,7 @@ export async function exchangeAndVerify(
 			method: "POST",
 			headers: {
 				"content-type": "application/x-www-form-urlencoded",
-				authorization: `Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`,
+				authorization: basicClientCredentials(config),
 				accept: "application/json",
 			},
 			body: new URLSearchParams({
@@ -258,7 +270,9 @@ export async function exchangeAndVerify(
 	if (typeof email !== "string" || email.trim().length === 0) {
 		return { ok: false, reason: "invalid" };
 	}
-	if (emailVerified !== true) return { ok: false, reason: "invalid" };
+	if (!isEmailVerifiedClaim(emailVerified)) {
+		return { ok: false, reason: "invalid" };
+	}
 	if (tokenNonce !== a.nonce) return { ok: false, reason: "invalid" };
 	if (azp !== undefined && azp !== config.clientId) {
 		return { ok: false, reason: "invalid" };

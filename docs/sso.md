@@ -14,11 +14,13 @@ The first sign-in of an allowlisted address with no matching user auto-creates a
 
 A user can authenticate (session or API token) when enabled and either has a password while password login is allowed, or is bound to a provider that is enabled and whose allowlist still contains the user's binding email. Password login is allowed unless the `password_login` setting says `{"enabled":false}`; a missing or corrupt row counts as allowed. This live check runs in `findSessionActor` and `findTokenActor`. Setup is password only: `setup_required` is true while no user has a password or a stored SSO binding (not the live check), so disabling a provider never reopens setup. There is no SSO-based setup, no admin auto-creation from SSO, no role mapping, no group sync, no domain wildcards, no SAML/LDAP/SCIM, no single logout, and no SSO for API tokens.
 
-Resolution order for a verified identity (`email_verified: true`, non-empty email) at provider P:
+The token exchange authenticates with `client_secret_basic`, form-urlencoding the client ID and secret before Base64 as RFC 6749 §2.3.1 requires, so secrets containing `+`, `%`, `:`, or non-ASCII characters work against spec-compliant providers.
+
+Resolution order for a verified identity (`email_verified` is `true` or the string `"true"`, as some providers such as Amazon Cognito send it; non-empty email) at provider P:
 
 1. If the email is not on P's allowlist, refuse `sso_not_allowed`.
-2. If a user is bound to `(P, subject)`, sign in (refuse `sso_disabled_user` when disabled). The binding email is updated when the verified email changed.
-3. Else, if a user exists whose username equals the email and who has no SSO binding, bind to `(P, subject, email)` and sign in (disabled → `sso_disabled_user`).
+2. If a user is bound to `(P, subject)`, sign in (refuse `sso_disabled_user` when disabled). The binding email is updated when the verified email changed, in the same batch as the session, with a `user.sso_email_changed` audit row (`provider_id`, `from`, `to`).
+3. Else, if a user exists whose username equals the email and who has no SSO binding, bind to `(P, subject, email)` and sign in (disabled → `sso_disabled_user`). The bind and a `user.sso_linked` audit row (`provider_id`, `email`) are written in one batch; a bind that loses a race writes no audit row.
 4. Else, if a user with that username exists but is bound elsewhere, refuse `sso_identity_conflict`. An admin resolves it with Unlink SSO, after which step 3 applies.
 5. Else, create `username = email`, role `viewer`, no password, bound to `(P, subject, email)`; the user, the `user.onboarded` audit row (`via: sso`, `provider_id`), and the session are written in one batch, so concurrent first sign-ins create one user.
 
