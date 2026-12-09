@@ -23,7 +23,41 @@ describe("baseline migration", () => {
 	it("initializes a fresh database with a single baseline migration", () => {
 		expect(env.TEST_MIGRATIONS.map((m) => m.name)).toEqual([
 			"0000_baseline.sql",
+			"0001_foamy_ezekiel.sql",
 		]);
+	});
+
+	it("creates users with provider-bound SSO columns", async () => {
+		const userCols = await columns("users");
+		expect(userCols).toContain("sso_provider_id");
+		expect(userCols).toContain("sso_subject");
+		expect(userCols).toContain("sso_email");
+		expect(userCols).not.toContain("sso_issuer");
+	});
+
+	it("creates sso_providers with the expected columns and indexes", async () => {
+		expect(await columns("sso_providers")).toEqual([
+			"id",
+			"name",
+			"issuer",
+			"client_id",
+			"client_secret_enc",
+			"client_secret_fingerprint",
+			"enabled",
+			"created_at",
+			"updated_at",
+		]);
+		expect(await indexNames("sso_providers")).toEqual(
+			expect.arrayContaining([
+				"sso_providers_issuer_uq",
+				"sso_providers_name_uq",
+			]),
+		);
+	});
+
+	it("indexes SSO identity by provider without a standalone email unique index", async () => {
+		expect(await indexNames("users")).toContain("users_sso_identity_uq");
+		expect(await indexNames("users")).not.toContain("users_sso_email_uq");
 	});
 
 	it("creates projects without a slug column", async () => {

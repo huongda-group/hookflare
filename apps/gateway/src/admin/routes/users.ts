@@ -9,14 +9,21 @@ import {
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppBindings } from "../../app";
-import { type AuditAction, auditInsertIfChanged } from "../../core/audit";
+import { auditInsertIfChanged } from "../../core/audit";
 import {
 	revokeDisabledUserApiTokensStmts,
 	revokeUserApiTokensStmt,
 } from "../../core/db/api-tokens";
-import { isUniqueViolation } from "../../core/db/errors";
+import {
+	lastAdminGuardStmt,
+	revokeUsersAccessStmts,
+} from "../../core/db/credential";
+import {
+	isLastAdminGuardViolation,
+	isUniqueViolation,
+} from "../../core/db/errors";
 import type { UserRow } from "../../core/db/schema";
-import { users } from "../../core/db/schema";
+import { ssoProviders, users } from "../../core/db/schema";
 import { deleteUserSessionsStmt } from "../../core/db/sessions";
 import { getUser, listUsers, updateUserStmt } from "../../core/db/users";
 import { hashPassword } from "../auth/password";
@@ -24,7 +31,7 @@ import { requirePermission } from "../auth/permission";
 import { auditStmt, readJson, readQuery } from "../http";
 import { apiTokenRoutes } from "./api-tokens";
 
-function toUser(r: UserRow): User {
+function toUser(r: UserRow, providerNames: ReadonlyMap<string, string>): User {
 	return {
 		username: r.username,
 		role: r.role,
@@ -32,7 +39,26 @@ function toUser(r: UserRow): User {
 		updated_at: r.updatedAt,
 		disabled_at: r.disabledAt,
 		has_password: r.passwordHash !== null,
+		sso:
+			r.ssoSubject !== null && r.ssoProviderId !== null && r.ssoEmail !== null
+				? {
+						provider_id: r.ssoProviderId,
+						provider_name:
+							providerNames.get(r.ssoProviderId) ?? r.ssoProviderId,
+						email: r.ssoEmail,
+					}
+				: null,
 	};
+}
+
+async function providerNameMap(
+	db: Parameters<typeof listUsers>[0],
+): Promise<Map<string, string>> {
+	const rows = await db
+		.select({ id: ssoProviders.id, name: ssoProviders.name })
+		.from(ssoProviders)
+		.all();
+	return new Map(rows.map((r) => [r.id, r.name]));
 }
 
 export function userRoutes() {
@@ -47,8 +73,9 @@ export function userRoutes() {
 			limit: q.value.limit,
 		});
 		const page = rows.slice(0, q.value.limit);
+		const names = await providerNameMap(c.var.deps.db);
 		return c.json({
-			data: page.map(toUser),
+			data: page.map((r) => toUser(r, names)),
 			next_cursor:
 				rows.length > q.value.limit
 					? (page.at(-1)?.username ?? /* istanbul ignore next */ null)
@@ -71,6 +98,9 @@ export function userRoutes() {
 			role: v.role,
 			passwordHash,
 			passwordChangedAt: ts,
+			ssoProviderId: null,
+			ssoEmail: null,
+			ssoSubject: null,
 			createdAt: ts,
 			updatedAt: ts,
 			disabledAt: null,
@@ -87,10 +117,11 @@ export function userRoutes() {
 				}),
 			]);
 		} catch (err) {
-			if (isUniqueViolation(err)) return c.json({ error: "user_exists" }, 409);
-			throw err;
+			if (!isUniqueViolation(err)) throw err;
+			return c.json({ error: "user_exists" }, 409);
 		}
-		return c.json(toUser(row), 201);
+		const names = await providerNameMap(db);
+		return c.json(toUser(row, names), 201);
 	});
 
 	routes.patch("/:username", guard, async (c) => {
@@ -107,9 +138,12 @@ export function userRoutes() {
 		const sameRole = role === undefined || role === existing.role;
 		const sameState =
 			disabled === undefined || disabled === (existing.disabledAt !== null);
-		if (sameRole && sameState) return c.json(toUser(existing));
+		if (sameRole && sameState) {
+			const names = await providerNameMap(db);
+			return c.json(toUser(existing, names));
+		}
 		const ts = now();
-		const action: AuditAction =
+		const action =
 			disabled === true
 				? "user.disabled"
 				: disabled === false
@@ -136,7 +170,7 @@ export function userRoutes() {
 			},
 			at: ts,
 		});
-		const [[row]] = await db.batch([
+		const [rows] = await db.batch([
 			update,
 			audit,
 			...(disabled === true
@@ -148,11 +182,70 @@ export function userRoutes() {
 					})
 				: []),
 		]);
+		const [row] = rows;
 		if (!row) return c.json({ error: "last_admin" }, 409);
 		if (disabled === true) {
 			await db.batch([deleteUserSessionsStmt(db, username)]);
 		}
-		return c.json(toUser(row));
+		const names = await providerNameMap(db);
+		return c.json(toUser(row, names));
+	});
+
+	routes.post("/:username/sso/unlink", guard, async (c) => {
+		const { db, now } = c.var.deps;
+		const username = c.req.param("username").trim().toLowerCase();
+		const existing = await getUser(db, username);
+		if (!existing) return c.json({ error: "not_found" }, 404);
+		if (existing.ssoSubject === null || existing.ssoProviderId === null) {
+			const names = await providerNameMap(db);
+			return c.json(toUser(existing, names));
+		}
+		const at = now();
+		const providerId = existing.ssoProviderId;
+		const email = existing.ssoEmail;
+		try {
+			await db.batch([
+				...revokeUsersAccessStmts(db, {
+					usersWhere: eq(users.username, username),
+					now: at,
+				}),
+				db
+					.update(users)
+					.set({
+						ssoProviderId: null,
+						ssoSubject: null,
+						ssoEmail: null,
+						updatedAt: at,
+					})
+					.where(eq(users.username, username)),
+				auditInsertIfChanged(db, {
+					actor: c.var.actor?.username ?? /* istanbul ignore next */ "",
+					action: "user.sso_unlinked",
+					resourceType: "user",
+					resourceId: username,
+					at,
+					diff: { provider_id: providerId, email },
+				}),
+				lastAdminGuardStmt(db),
+			]);
+		} catch (err) {
+			if (isLastAdminGuardViolation(err))
+				return c.json({ error: "last_admin" }, 409);
+			throw err;
+		}
+		const names = await providerNameMap(db);
+		return c.json(
+			toUser(
+				{
+					...existing,
+					ssoProviderId: null,
+					ssoSubject: null,
+					ssoEmail: null,
+					updatedAt: at,
+				},
+				names,
+			),
+		);
 	});
 
 	routes.post("/:username/password", guard, async (c) => {

@@ -403,4 +403,21 @@ describe("SetupPage", () => {
 		expect(confirm).toHaveAttribute("type", "password");
 		expect(confirm.value).toBe("correct-horse");
 	});
+
+	it("shows only the password form even when providers exist", async () => {
+		server.use(
+			http.get(apiUrl("/auth/state"), () =>
+				HttpResponse.json({
+					setup_required: true,
+					turnstile_site_key: null,
+					sso_providers: [{ id: "ssp_1", name: "Fake IdP" }],
+				}),
+			),
+		);
+		renderApp("/setup");
+		expect(await screen.findByLabelText("Username")).toBeInTheDocument();
+		expect(
+			screen.queryByRole("link", { name: /sign in with/i }),
+		).not.toBeInTheDocument();
+	});
 });

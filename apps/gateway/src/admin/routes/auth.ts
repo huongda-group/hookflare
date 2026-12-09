@@ -1,5 +1,5 @@
 import { type AuthState, loginRequest, setupRequest } from "@hookflare/shared";
-import { isNotNull, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
@@ -7,6 +7,7 @@ import type { ZodError } from "zod";
 import type { AppBindings } from "../../app";
 import { auditInsertIfChanged } from "../../core/audit";
 import { readCappedBody } from "../../core/body";
+import { setupDoneSql } from "../../core/db/credential";
 import { sessions, users } from "../../core/db/schema";
 import {
 	deleteSessionStmt,
@@ -14,7 +15,9 @@ import {
 	SESSION_ABSOLUTE_MS,
 	SESSION_IDLE_MS,
 } from "../../core/db/sessions";
+import { listEnabledProviderOptions } from "../../core/db/sso-providers";
 import { getUser } from "../../core/db/users";
+import { isPasswordLoginEnabled } from "../../core/settings";
 import type { Db } from "../../deps";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { randomToken, sha256Hex } from "../auth/secrets";
@@ -30,6 +33,7 @@ import {
 	verifyTurnstile,
 } from "../auth/turnstile";
 import { MAX_ADMIN_BODY_BYTES } from "../http";
+import { ssoRoutes } from "./sso";
 
 const decoder = new TextDecoder();
 
@@ -130,14 +134,15 @@ export function setupStatements(
 						role: sql<string>`'admin'`.as("role"),
 						passwordHash: sql<string>`${a.passwordHash}`.as("password_hash"),
 						passwordChangedAt: sql<number>`${a.now}`.as("password_changed_at"),
+						ssoProviderId: sql<null>`NULL`.as("sso_provider_id"),
+						ssoEmail: sql<null>`NULL`.as("sso_email"),
+						ssoSubject: sql<null>`NULL`.as("sso_subject"),
 						createdAt: sql<number>`${a.now}`.as("created_at"),
 						updatedAt: sql<number>`${a.now}`.as("updated_at"),
 						disabledAt: sql<null>`NULL`.as("disabled_at"),
 					})
 					.from(sql`(SELECT 1)`)
-					.where(
-						sql`NOT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL)`,
-					),
+					.where(sql`NOT EXISTS (SELECT 1 FROM users WHERE ${setupDoneSql})`),
 			)
 			.onConflictDoUpdate({
 				target: users.username,
@@ -148,7 +153,7 @@ export function setupStatements(
 					disabledAt: sql`NULL`,
 					updatedAt: sql`excluded.updated_at`,
 				},
-				setWhere: sql`NOT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL)`,
+				setWhere: sql`NOT EXISTS (SELECT 1 FROM users WHERE ${setupDoneSql})`,
 			}),
 		auditInsertIfChanged(db, {
 			actor: a.username,
@@ -180,15 +185,20 @@ export function authRoutes() {
 		const existing = await c.var.deps.db
 			.select({ username: users.username })
 			.from(users)
-			.where(isNotNull(users.passwordHash))
+			.where(setupDoneSql)
 			.limit(1)
 			.get();
 		const config = turnstileConfig(c.env);
+		const sso_providers = await listEnabledProviderOptions(c.var.deps.db);
 		return c.json({
 			setup_required: existing === undefined,
 			turnstile_site_key: config.mode === "on" ? config.siteKey : null,
+			sso_providers,
+			password_login: await isPasswordLoginEnabled(c.var.deps.db),
 		} satisfies AuthState);
 	});
+
+	routes.route("/sso", ssoRoutes());
 
 	routes.post("/setup", async (c) => {
 		if (!isSameOrigin(c)) return c.json({ error: "bad_origin" }, 403);
@@ -231,6 +241,12 @@ export function authRoutes() {
 		if (!isSameOrigin(c)) return c.json({ error: "bad_origin" }, 403);
 		if (!(await underLimit(c))) {
 			return c.json({ error: "too_many_attempts" }, 429);
+		}
+		if (!(await isPasswordLoginEnabled(c.var.deps.db))) {
+			c.var.logger.warn("admin.login_failed", {
+				reason: "password_login_disabled",
+			});
+			return c.json({ error: "password_login_disabled" }, 403);
 		}
 		const parsed = await readBody(c);
 		if (!parsed.ok) return parsed.response;
@@ -283,11 +299,16 @@ export function authRoutes() {
 				)[1]
 			: await insert;
 		if (inserted.meta.changes === 0) {
+			const passwordLoginEnabled = await isPasswordLoginEnabled(db);
 			c.var.logger.warn("admin.login_failed", {
 				username,
-				reason: "password_changed",
+				reason: passwordLoginEnabled
+					? "password_changed"
+					: "password_login_disabled",
 			});
-			return c.json({ error: "invalid_credentials" }, 401);
+			return passwordLoginEnabled
+				? c.json({ error: "invalid_credentials" }, 401)
+				: c.json({ error: "password_login_disabled" }, 403);
 		}
 		setSessionCookie(c, token);
 		c.var.logger.info("admin.login_ok", { username });

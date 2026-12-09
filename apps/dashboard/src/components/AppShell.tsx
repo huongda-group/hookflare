@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	Link,
 	Navigate,
@@ -34,7 +34,7 @@ import {
 	useActiveProject,
 	useProjectSelection,
 } from "@/lib/project-selection";
-import { logout } from "@/lib/queries/auth";
+import { authStateQuery, logout } from "@/lib/queries/auth";
 import { useMeQuery } from "@/lib/queries/me";
 import { LoadError } from "./LoadError";
 
@@ -109,6 +109,7 @@ function Breadcrumbs({ pathname }: { pathname: string }): JSX.Element {
 
 export function AppShell() {
 	const me = useMeQuery();
+	const authState = useQuery(authStateQuery);
 	const qc = useQueryClient();
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -259,7 +260,11 @@ export function AppShell() {
 						<AccountMenu
 							username={me.data.username}
 							role={me.data.role}
-							canChangePassword={!projectRequired}
+							canChangePassword={
+								!projectRequired && authState.data?.password_login !== false
+							}
+							hasPassword={me.data.has_password ?? true}
+							ssoProviderName={me.data.sso_provider_name ?? null}
 							onLogout={doLogout}
 						/>
 					</header>

@@ -3,6 +3,8 @@ import {
 	alertRulesSchema,
 	DEFAULT_ALERT_RULES,
 	DEFAULT_STORAGE_SETTINGS,
+	type PasswordLoginSetting,
+	passwordLoginSettingSchema,
 	type RetryDefaults,
 	retryDefaultsSchema,
 	type StorageSettings,
@@ -101,6 +103,12 @@ export const STORAGE_SETTING: SettingSpec<StorageSettings> = {
 	schema: storageSettingsSchema,
 	fallback: DEFAULT_STORAGE_SETTINGS,
 };
+
+export const PASSWORD_LOGIN_SETTING: SettingSpec<PasswordLoginSetting> = {
+	key: "password_login",
+	schema: passwordLoginSettingSchema,
+	fallback: { enabled: true },
+};
 export const ARCHIVE_LAST_RUN_KEY = "archive.last_run";
 
 export async function readSetting<T>(
@@ -177,4 +185,8 @@ export const loadAlertRules = alertRulesCache.load;
 export function clearSettingsCache(): void {
 	clearRetryDefaultsCache();
 	for (const c of caches) c.clear();
+}
+
+export async function isPasswordLoginEnabled(db: Db): Promise<boolean> {
+	return (await readSetting(db, PASSWORD_LOGIN_SETTING)).value.enabled;
 }

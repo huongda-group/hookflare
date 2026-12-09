@@ -6,8 +6,10 @@ import { auditInsertIfChanged } from "../../core/audit";
 import { hasProject } from "../../core/db/projects";
 import { users } from "../../core/db/schema";
 import { deleteUserSessionsStmt } from "../../core/db/sessions";
+import { getSsoProvider } from "../../core/db/sso-providers";
 import { getUser } from "../../core/db/users";
 import { permissionsOf } from "../../core/rbac";
+import { isPasswordLoginEnabled } from "../../core/settings";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { readJson } from "../http";
 
@@ -16,17 +18,28 @@ export function meRoutes() {
 	routes.get("/", async (c) => {
 		const actor = c.var.actor;
 		if (!actor) return c.json({ error: "forbidden" }, 403);
+		const existing = await getUser(c.var.deps.db, actor.username);
+		/* istanbul ignore next */
+		if (!existing) return c.json({ error: "unauthorized" }, 401);
+		const provider = existing.ssoProviderId
+			? await getSsoProvider(c.var.deps.db, existing.ssoProviderId)
+			: undefined;
 		return c.json({
 			username: actor.username,
 			role: actor.role,
 			permissions: permissionsOf(actor.role),
 			project_required: !(await hasProject(c.var.deps.db)),
+			has_password: existing.passwordHash !== null,
+			sso_provider_name: provider?.name ?? null,
 		} satisfies Me);
 	});
 
 	routes.post("/password", async (c) => {
 		const actor = c.var.actor;
 		if (!actor) return c.json({ error: "forbidden" }, 403);
+		if (!(await isPasswordLoginEnabled(c.var.deps.db))) {
+			return c.json({ error: "password_login_disabled" }, 403);
+		}
 		const body = await readJson(c, changePasswordRequest);
 		if (!body.ok) return body.response;
 		const { db, now } = c.var.deps;

@@ -13,6 +13,21 @@ import { ApiError } from "@/lib/api";
 import { errorText } from "@/lib/forms";
 import { changePassword } from "@/lib/queries/auth";
 
+const CHANGE_PASSWORD_ERROR_COPY: Record<string, string> = {
+	wrong_password: "Current password is incorrect",
+	password_login_disabled: "Password sign-in is disabled. Use SSO.",
+};
+
+function changePasswordErrorText(err: unknown): string {
+	if (
+		err instanceof ApiError &&
+		Object.hasOwn(CHANGE_PASSWORD_ERROR_COPY, err.code)
+	) {
+		return CHANGE_PASSWORD_ERROR_COPY[err.code];
+	}
+	return errorText(err);
+}
+
 export function ChangePasswordDialog({
 	open,
 	onOpenChange,
@@ -57,11 +72,7 @@ function ChangePasswordForm({
 			await changePassword({ current_password: current, new_password: next });
 			setSaved(true);
 		} catch (err) {
-			if (err instanceof ApiError && err.code === "wrong_password") {
-				setError("Current password is incorrect");
-			} else {
-				setError(errorText(err));
-			}
+			setError(changePasswordErrorText(err));
 		} finally {
 			setBusy(false);
 		}

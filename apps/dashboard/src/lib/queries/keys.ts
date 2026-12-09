@@ -44,5 +44,10 @@ export const qk = {
 	backups: { summary: ["backups", "summary"] as const },
 	alertChannels: { all: ["alert-channels"] as const },
 	users: { all: ["users"] as const },
+	ssoProviders: {
+		all: ["sso-providers"] as const,
+		policy: ["sso-providers", "policy"] as const,
+		emails: (id: string) => ["sso-providers", id, "emails"] as const,
+	},
 	audit: { list: (q: object) => ["audit", q] as const },
 };

@@ -76,7 +76,7 @@ All commands run from the repository root.
 
 | Script | Runs |
 |---|---|
-| `pnpm dev` | `wrangler dev` for the gateway (local D1, `.dev.vars`) |
+| `pnpm dev` | `vite build` for the dashboard (no pnpm needed, so `bun run dev` works too), then `wrangler dev` for the gateway (local D1, `.dev.vars`), so it always serves the current dashboard |
 | `pnpm dev:dashboard` | `vite` on 5173, proxying `/api` to `wrangler dev` (run `pnpm dev` alongside) |
 | `pnpm build` | builds the dashboard into `apps/dashboard/dist` |
 | `pnpm --filter dashboard e2e` | Playwright smoke test against `wrangler dev` |
@@ -94,7 +94,7 @@ All commands run from the repository root.
 
 To run a single test: `pnpm --filter gateway exec vitest run tests/core/ids.test.ts -t "strictly increasing"`.
 
-- Wrangler configs live in `apps/gateway/` (`wrangler.jsonc`, `wrangler.staging.jsonc`); root scripts pass `--config` for you. `scripts/ensure-dashboard-dist.mjs` writes a placeholder `apps/dashboard/dist` so `dev`, `cf-typegen`, and gateway tests work without a real dashboard build.
+- Wrangler configs live in `apps/gateway/` (`wrangler.jsonc`, `wrangler.staging.jsonc`); root scripts pass `--config` for you. `scripts/ensure-dashboard-dist.mjs` writes a placeholder `apps/dashboard/dist` so `cf-typegen`, and gateway tests work without a real dashboard build.
 - Tests live in each workspace's `tests/` directory, mirroring `src/` modules (e.g. `apps/gateway/tests/delivery/`), not next to the source.
 - Besides typecheck/lint/coverage, CI fails if `worker-configuration.d.ts` is stale, if migrations drift from the Drizzle schema, or if `scripts/check-migrations.mjs --base origin/main` flags an unsafe migration.
 

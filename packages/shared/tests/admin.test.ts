@@ -11,6 +11,7 @@ import {
 	createDestinationRequest,
 	createProjectRequest,
 	createSourceRequest,
+	createSsoProviderRequest,
 	createUserRequest,
 	DEFAULT_ALERT_RULES,
 	DEFAULT_STORAGE_SETTINGS,
@@ -18,21 +19,26 @@ import {
 	eventSearchQuery,
 	failuresQuery,
 	isAllowedAlertUrl,
+	isAllowedOidcUrl,
 	listQuery,
 	loginRequest,
+	normalizeAllowlist,
 	overviewQuery,
 	PERMISSIONS,
 	password,
 	patchDestinationRequest,
 	patchSettingsRequest,
 	patchSourceRequest,
+	patchSsoProviderRequest,
 	patchUserRequest,
+	putSsoAllowlistRequest,
 	RANGE_HOURS,
 	reasonSchema,
 	resetPasswordRequest,
 	retryDefaultsSchema,
 	rotateDestinationSecretRequest,
 	rotateSourceSecretRequest,
+	SSO_ALLOWLIST_MAX,
 	setupRequest,
 	statsQuery,
 	storageSettingsSchema,
@@ -289,6 +295,21 @@ describe("M3 schemas", () => {
 				password: "pässwörd 12345",
 			}),
 		).toMatchObject({ username: "ops.bot", role: "operator" });
+	});
+
+	it("requires a password with the issue on password", () => {
+		const missing = createUserRequest.safeParse({
+			username: "ops.bot",
+			role: "operator",
+		});
+		expect(missing.success).toBe(false);
+		if (!missing.success) {
+			expect(missing.error.issues).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ path: ["password"] }),
+				]),
+			);
+		}
 	});
 
 	it("rejects an email where a username is required", () => {
@@ -683,5 +704,66 @@ describe("deployment alert scope", () => {
 describe("isAllowedAlertUrl (malformed input)", () => {
 	it("rejects strings that are not URLs", () => {
 		expect(isAllowedAlertUrl("slack", "not a url")).toBe(false);
+	});
+});
+
+describe("sso providers", () => {
+	it("normalizes, dedupes, and reports invalid allowlist lines", () => {
+		expect(
+			normalizeAllowlist([
+				"  A@X.io",
+				"",
+				"a@x.io",
+				"b@x.io",
+				"not-an-email",
+				`${"x".repeat(250)}@x.io`,
+			]),
+		).toEqual({
+			emails: ["a@x.io", "b@x.io"],
+			invalid: ["not-an-email", `${"x".repeat(250)}@x.io`],
+		});
+		expect(SSO_ALLOWLIST_MAX).toBe(1000);
+	});
+
+	it("validates provider issuer URLs", () => {
+		expect(
+			createSsoProviderRequest.safeParse({
+				name: "Acme",
+				issuer: "http://example.com",
+				client_id: "cid",
+				client_secret: "secret",
+			}).success,
+		).toBe(false);
+		expect(
+			createSsoProviderRequest.safeParse({
+				name: "Acme",
+				issuer: "http://127.0.0.1:9400",
+				client_id: "cid",
+				client_secret: "secret",
+			}).success,
+		).toBe(true);
+		expect(isAllowedOidcUrl("https://idp.example.com")).toBe(true);
+		expect(isAllowedOidcUrl("not a url")).toBe(false);
+		expect(isAllowedOidcUrl("http://example.com")).toBe(false);
+		expect(isAllowedOidcUrl("ftp://x")).toBe(false);
+		expect(isAllowedOidcUrl("http://localhost:8080/realms/dev")).toBe(true);
+		expect(isAllowedOidcUrl("http://127.0.0.1:9000")).toBe(true);
+		expect(isAllowedOidcUrl("http://localhost.example.com")).toBe(false);
+	});
+
+	it("requires at least one field on patch and caps the allowlist", () => {
+		expect(patchSsoProviderRequest.safeParse({}).success).toBe(false);
+		expect(
+			putSsoAllowlistRequest.safeParse({
+				emails: Array.from({ length: 1001 }, (_, i) => `u${i}@x.io`),
+			}).success,
+		).toBe(false);
+	});
+
+	it("requires a password for new users", () => {
+		expect(
+			createUserRequest.safeParse({ username: "ops.bot", role: "operator" })
+				.success,
+		).toBe(false);
 	});
 });

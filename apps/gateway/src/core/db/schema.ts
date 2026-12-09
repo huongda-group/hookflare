@@ -296,11 +296,17 @@ export const users = sqliteTable(
 		role: text("role", { enum: ROLES }).notNull(),
 		passwordHash: text("password_hash"),
 		passwordChangedAt: integer("password_changed_at"),
+		ssoProviderId: text("sso_provider_id"),
+		ssoEmail: text("sso_email"),
+		ssoSubject: text("sso_subject"),
 		createdAt: integer("created_at").notNull(),
 		updatedAt: integer("updated_at").notNull(),
 		disabledAt: integer("disabled_at"),
 	},
-	() => [check("users_role_check", inList("role", ROLES))],
+	(t) => [
+		check("users_role_check", inList("role", ROLES)),
+		uniqueIndex("users_sso_identity_uq").on(t.ssoProviderId, t.ssoSubject),
+	],
 );
 
 export const sessions = sqliteTable(
@@ -443,6 +449,40 @@ export const alertChannels = sqliteTable(
 	],
 );
 
+export const ssoProviders = sqliteTable(
+	"sso_providers",
+	{
+		id: text("id").primaryKey(),
+		name: text("name").notNull(),
+		issuer: text("issuer").notNull(),
+		clientId: text("client_id").notNull(),
+		clientSecretEnc: text("client_secret_enc").notNull(),
+		clientSecretFingerprint: text("client_secret_fingerprint").notNull(),
+		enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+		createdAt: integer("created_at").notNull(),
+		updatedAt: integer("updated_at").notNull(),
+	},
+	(t) => [
+		uniqueIndex("sso_providers_name_uq").on(t.name),
+		uniqueIndex("sso_providers_issuer_uq").on(t.issuer),
+	],
+);
+
+export const ssoAllowedEmails = sqliteTable(
+	"sso_allowed_emails",
+	{
+		providerId: text("provider_id")
+			.notNull()
+			.references(() => ssoProviders.id),
+		email: text("email").notNull(),
+		createdAt: integer("created_at").notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.providerId, t.email] }),
+		index("sso_allowed_emails_email_idx").on(t.email),
+	],
+);
+
 export const alerts = sqliteTable(
 	"alerts",
 	{
@@ -506,6 +546,8 @@ export const alertNotifications = sqliteTable(
 export type AlertChannelRow = typeof alertChannels.$inferSelect;
 export type AlertRow = typeof alerts.$inferSelect;
 export type AlertNotificationRow = typeof alertNotifications.$inferSelect;
+export type SsoProviderRow = typeof ssoProviders.$inferSelect;
+export type SsoAllowedEmailRow = typeof ssoAllowedEmails.$inferSelect;
 
 export const archiveBatches = sqliteTable(
 	"archive_batches",

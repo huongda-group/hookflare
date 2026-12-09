@@ -27,4 +27,18 @@ describe("admin router", () => {
 		expect(unguarded).toEqual([]);
 		expect(guarded.size).toBeGreaterThanOrEqual(15);
 	});
+
+	it("keeps the SSO start and callback routes public", () => {
+		const open: string[] = [];
+		for (const r of adminRoutes().routes) {
+			if (r.method === "ALL" || PERMISSION_TAG in r.handler) continue;
+			open.push(`${r.method} ${r.path}`);
+		}
+		expect(open.filter((k) => k.includes("sso"))).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining("/auth/sso/"),
+				expect.stringContaining("/auth/sso/callback"),
+			]),
+		);
+	});
 });

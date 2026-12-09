@@ -24,7 +24,7 @@ When your backend goes down, deploys, or gets overloaded, webhook providers retr
 | [Ingress](docs/sources.md) | Source authentication, provider event deduplication, and admission controls |
 | [Delivery](docs/delivery.md) | Signed, at-least-once delivery with configurable retries and recovery |
 | [Dashboard](docs/dashboard.md) | Overview, event investigation, and operator recovery |
-| [Security](docs/users.md) | Built-in login, API tokens, role-based permissions, and audit history |
+| [Security](docs/users.md) | Built-in login, optional OIDC single sign-on, API tokens, role-based permissions, and audit history |
 | [Operations](docs/operations.md) | Monitoring, alerts, archival, and backup/restore |
 
 ## How it works
@@ -74,9 +74,8 @@ pnpm install
 cp apps/gateway/.dev.vars.example apps/gateway/.dev.vars
 # Set SECRETS_KEY to the output of: openssl rand -base64 32
 # (the Turnstile test keys already have usable defaults.)
-pnpm build              # builds the dashboard (without it, / shows a "Dashboard not built" placeholder)
 pnpm db:migrate:local   # applies migrations to local D1
-pnpm dev                # gateway on http://localhost:8787 (admin API + built dashboard)
+pnpm dev                # builds the dashboard, then serves the gateway on http://localhost:8787 (admin API + dashboard)
 ```
 
 Open http://localhost:8787, create the first admin on the onboarding page (setup needs no token and closes after the first admin is created), then create the first project when the dashboard asks for it. Local D1, R2, Queues, Durable Objects, and Workflows are all simulated by `wrangler dev`.
@@ -132,6 +131,8 @@ pnpm exec wrangler secret put TURNSTILE_SECRET_KEY --config apps/gateway/wrangle
 ```
 
 Turnstile protects the login and onboarding forms. Both values must be set, or neither: with neither set the pages show a "Turnstile is off" notice (and `/healthz` reports it); with only one set, login and setup fail closed. If the ingress hostname differs from the admin hostname, also set `PUBLIC_BASE_URL` in `apps/gateway/wrangler.jsonc` → `vars` (e.g. `https://hooks.example.com`) so `ingress_url` in admin responses points at it.
+
+**Single sign-on (optional, OIDC).** To let dashboard users sign in with external identity providers alongside passwords, add one or more OIDC providers in Settings → SSO (each with its own email allowlist) and register the redirect URI `https://<your-worker-domain>/api/admin/v1/auth/sso/callback` at each provider. Anyone can still use password login, and a provider outage only affects its SSO button. See [single sign-on](docs/sso.md) for the sign-in flow, identity rules, user administration, and recovery.
 
 **4. Deploy**
 

@@ -13,6 +13,7 @@ export const ID_PREFIXES = [
 	"arb",
 	"bkp",
 	"tok",
+	"ssp",
 ] as const;
 
 export type IdPrefix = (typeof ID_PREFIXES)[number];
