@@ -27,6 +27,26 @@ describe("EventTimeFilter", () => {
 		).toBeInTheDocument();
 	});
 
+	it("switches from an active preset to a custom range", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const { rerender } = render(
+			<EventTimeFilter onChange={onChange} now={now} />,
+		);
+		await user.click(screen.getByRole("button", { name: "Any time" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Last 24h" }));
+		rerender(
+			<EventTimeFilter from={NOW - 86_400_000} onChange={onChange} now={now} />,
+		);
+		await user.click(screen.getByRole("button", { name: "Last 24h" }));
+		await user.click(
+			screen.getByRole("menuitemradio", { name: "Custom range…" }),
+		);
+		expect(screen.getByRole("button", { name: "Custom" })).toBeInTheDocument();
+		expect(screen.getByLabelText("From")).toBeInTheDocument();
+		expect(onChange).toHaveBeenCalledTimes(1);
+	});
+
 	it("clears to any time", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();

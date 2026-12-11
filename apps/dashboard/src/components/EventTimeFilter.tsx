@@ -75,7 +75,10 @@ export function EventTimeFilter({
 
 	const select = (next: Mode) => {
 		setPickingCustom(next === "custom");
-		if (next === "custom") return;
+		if (next === "custom") {
+			setPreset(null);
+			return;
+		}
 		if (next === "any") {
 			setPreset(null);
 			return onChange({ from: undefined, to: undefined });
