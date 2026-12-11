@@ -17,6 +17,7 @@ const PROJECT_COLLECTIONS = new Set<string>([
 	"/",
 	"/endpoints",
 	"/events",
+	"/requests",
 	"/failures",
 	"/alerts",
 ]);
@@ -234,6 +235,18 @@ function updateCollection(
 					provider_event_id: switching ? undefined : provider_event_id,
 					status: Array.isArray(status) ? status : undefined,
 					http_status,
+					from,
+					to,
+				}),
+			});
+			break;
+		case "/requests/":
+			void navigate({
+				...opts,
+				to: "/requests",
+				search: ({ outcome, from, to }) => ({
+					project_id,
+					outcome,
 					from,
 					to,
 				}),

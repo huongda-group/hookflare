@@ -115,6 +115,7 @@ export const server = setupServer(
 		"/sources",
 		"/destinations",
 		"/events",
+		"/requests",
 		"/failures",
 		"/users",
 		"/audit-logs",
