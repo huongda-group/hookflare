@@ -9,6 +9,7 @@ import { clearSourceCache } from "../src/core/source-cache";
 import { clearSsrfCache } from "../src/core/ssrf";
 import { processDelivery } from "../src/delivery/consumer";
 import type { Deps } from "../src/deps";
+import { resetRequestLogState } from "../src/ingress/request-log";
 import { reconcile } from "../src/jobs/reconcile";
 import { adminApp } from "./helpers/admin";
 import { recordingQueue, testDeps } from "./helpers/deps";
@@ -86,6 +87,7 @@ describe("end to end", () => {
 	beforeEach(() => {
 		clearSourceCache();
 		clearSsrfCache();
+		resetRequestLogState();
 		for (const m of ["log", "warn", "error"] as const)
 			vi.spyOn(console, m).mockImplementation(() => {});
 	});
@@ -200,6 +202,7 @@ describe("reliability (M2 exit criteria)", () => {
 	beforeEach(() => {
 		clearSourceCache();
 		clearSsrfCache();
+		resetRequestLogState();
 		for (const m of ["log", "warn", "error"] as const)
 			vi.spyOn(console, m).mockImplementation(() => {});
 	});
