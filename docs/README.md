@@ -32,6 +32,7 @@ For onboarding and account management, start with [login](login.md), [profile](p
 | [contract.md](contract.md) | Webhook and admin API contract |
 | [delivery.md](delivery.md) | Delivery, retry, and recovery state |
 | [events.md](events.md) | Events and investigation |
+| [requests.md](requests.md) | Ingress request log |
 | [replay.md](replay.md) | Failures, replay, and test delivery |
 | [overview.md](overview.md) | Overview and statistics |
 | [alerts.md](alerts.md) | Alerts and notification channels |

@@ -18,6 +18,8 @@ Files live in the `PAYLOADS` bucket under `archive/YYYY/MM/DD/<batch_id>/` (audi
 
 An event whose R2 payload object is missing when its part is built (for example after a D1 restore to before a purge) is left out of the part file, logged as `archive.payload_missing`, and stays in D1. It keeps the batch's mark with `archive_part = 0`, which no part row uses, so purge never deletes it and later parts and runs skip it; the run continues with the rest of the day even when a whole part's worth of events is missing. After restoring the payload objects, clear the mark (`archive_batch_id` and `archive_part` set to NULL) so the next run archives those events.
 
+The [ingress request log](requests.md) is not archived: its rows are deleted after `ingress_log_retention_days`, independent of hot retention.
+
 With `archive_enabled=false`, new batches have `with_files=false`: retention still verifies counts and deletes eligible records, but writes no archive files.
 
 ## Design and interaction

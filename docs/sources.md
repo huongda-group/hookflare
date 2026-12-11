@@ -4,7 +4,7 @@
 
 ## Business rules and current behavior
 
-A source receives `POST /in/:sourceId` and routes every accepted event to one destination in its project. Ingress handles a request in this order: look up the source, check that the source and its project are active, apply the per-source rate limit, read the body under the size cap, verify authentication, extract the provider event ID, check for a duplicate, store a large payload in R2, store the event and its initial delivery in D1, then enqueue. See the [wire contract](contract.md) for each response.
+A source receives `POST /in/:sourceId` and routes every accepted event to one destination in its project. Ingress handles a request in this order: look up the source, check that the source and its project are active, apply the per-source rate limit, read the body under the size cap, verify authentication, extract the provider event ID, check for a duplicate, store a large payload in R2, store the event and its initial delivery in D1, then enqueue. See the [wire contract](contract.md) for each response. Every outcome after the source and its project are confirmed active is recorded in the [request log](requests.md); `404` answers are not.
 
 Authentication supports `none`, HMAC, or a shared token:
 

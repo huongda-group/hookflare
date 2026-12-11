@@ -12,7 +12,7 @@ Metadata is readable with `events.read`. Raw payload requires `payload.read`; st
 
 UI routes: `/events` and `/events/:eventId`. API: GET `/api/admin/v1/events`, `/:id`, `/:id/deliveries`, and `/:id/payload`. The list filters on `project_id`, `source_id`, `destination_id`, repeatable `status`, `http_status`, `provider_event_id` (requires `source_id`), and a `from`/`to` range on received time; delivery filters match an event when any of its deliveries matches, and each event appears once. Results are newest first with cursor pagination, and each row carries its newest delivery. Filters and cursor pagination must remain consistent when navigating back or changing the query.
 
-Event detail returns the event metadata, its stored headers, and every delivery with its attempts; the payload is only served by `/:id/payload`, as an attachment with its original content type, `nosniff`, and `no-store`.
+Event detail also carries `request_count`, how many accepted and duplicate [requests](requests.md) the event received within the log retention; the dashboard shows "Received N times" when it is above 1. Event detail returns the event metadata, its stored headers, and every delivery with its attempts; the payload is only served by `/:id/payload`, as an attachment with its original content type, `nosniff`, and `no-store`.
 
 The dashboard's list, source and destination filters, and event detail (including payload) use the active project. Switching projects clears resource and provider-ID filters and retains independent time, status, and HTTP-status filters. A detail ID outside its explicit project scope is not found. The search box opens an `evt_…` ID directly; searching by provider event ID first requires choosing a source.
 
