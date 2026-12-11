@@ -27,7 +27,7 @@ The scheduled handler dispatches on the cron expression:
 | `0 3 * * *` | Start the archive Workflow ([archives](archives.md)) |
 | `0 20 * * *` | Start the backup Workflow when enabled and none is running ([backups](backup-restore.md)) |
 
-Each job is idempotent and isolated: a failure is logged and the next tick starts over, and one job's failure does not stop the next job in the same tick. Reconcile, alerts, rollup, and the backup start record a heartbeat in the `jobs.heartbeat` settings row after succeeding (backup also when it is disabled or skipped); a heartbeat write failure is logged, never fails the job. `/healthz` reports `jobs_stale` when the reconcile heartbeat is more than five minutes old (see [monitoring](runbook.md#monitoring)).
+Each job is idempotent and isolated: a failure is logged and the next tick starts over, and one job's failure does not stop the next job in the same tick. Reconcile, alerts, rollup, and the backup start record a heartbeat in the `jobs.heartbeat` settings row after succeeding (backup also when it is disabled or skipped); reconcile and alerts record theirs together in one write at the end of the minute tick, listing only the jobs that succeeded; a heartbeat write failure is logged, never fails the job. `/healthz` reports `jobs_stale` when the reconcile heartbeat is more than five minutes old (see [monitoring](runbook.md#monitoring)).
 
 ## Design and interaction
 
