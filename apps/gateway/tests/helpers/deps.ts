@@ -59,9 +59,22 @@ export function fakeBackup(status = "complete") {
 	return fakeArchive(status) as unknown as Workflow & { created: string[] };
 }
 
+const deferredByDeps = new WeakMap<Deps, Promise<unknown>[]>();
+
+export async function flushDeferred(deps: Deps): Promise<void> {
+	const deferred = deferredByDeps.get(deps) ?? [];
+	let settled = 0;
+	while (settled < deferred.length) {
+		const batch = deferred.slice(settled);
+		settled = deferred.length;
+		await Promise.allSettled(batch);
+	}
+}
+
 export function testDeps(overrides: Partial<Deps> = {}): Deps {
 	const env = overrides.env ?? testEnv();
-	return {
+	const deferred: Promise<unknown>[] = [];
+	const deps: Deps = {
 		db: drizzle(env.DB, { schema }),
 		queue: recordingQueue(),
 		payloads: env.PAYLOADS,
@@ -76,9 +89,14 @@ export function testDeps(overrides: Partial<Deps> = {}): Deps {
 		archive: fakeArchive(),
 		backups: env.BACKUPS,
 		backup: fakeBackup(),
+		defer: (work) => {
+			deferred.push(work);
+		},
 		env,
 		...overrides,
 	};
+	deferredByDeps.set(deps, deferred);
+	return deps;
 }
 
 export function withFailingBatch(db: Db): Db {

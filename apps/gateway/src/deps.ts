@@ -9,6 +9,8 @@ import type { AppEnv } from "./env";
 export type DeliveryMessage = { deliveryId: string };
 export type Db = DrizzleD1Database<typeof schema>;
 
+export type Deferrer = { waitUntil(promise: Promise<unknown>): void };
+
 export type Deps = {
 	db: Db;
 	queue: Queue<DeliveryMessage>;
@@ -20,10 +22,11 @@ export type Deps = {
 	archive: Workflow<ArchiveParams>;
 	backups: R2Bucket;
 	backup: Workflow<BackupParams>;
+	defer: (work: Promise<unknown>) => void;
 	env: AppEnv;
 };
 
-export function createDeps(env: AppEnv): Deps {
+export function createDeps(env: AppEnv, ctx?: Deferrer): Deps {
 	const globalFetch: typeof fetch = (input, init) => fetch(input, init);
 	return {
 		db: drizzle(env.DB, { schema }),
@@ -39,6 +42,13 @@ export function createDeps(env: AppEnv): Deps {
 		archive: env.ARCHIVE as Workflow<ArchiveParams>,
 		backups: env.BACKUPS,
 		backup: env.BACKUP as Workflow<BackupParams>,
+		defer: (work) => {
+			if (ctx) {
+				ctx.waitUntil(work);
+				return;
+			}
+			work.catch(() => {});
+		},
 		env,
 	};
 }
