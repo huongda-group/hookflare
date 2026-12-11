@@ -971,7 +971,7 @@ describe("ingress request log", () => {
 				count: 1,
 			},
 		]);
-		expect(rows[0].receivedAt).toBe(event.receivedAt);
+		expect(rows[0].receivedAt).toBeLessThanOrEqual(event.receivedAt);
 		expect(rows[0].id).toMatch(/^req_/);
 	});
 

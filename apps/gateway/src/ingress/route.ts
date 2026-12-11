@@ -74,7 +74,6 @@ export function ingressRoutes() {
 		}
 		const { source, secret } = bundle;
 
-		const now = deps.now();
 		const headers = storableHeaders(
 			c.req.raw.headers,
 			authHeaderName(source.authType, source.authConfig),
@@ -83,7 +82,7 @@ export function ingressRoutes() {
 		const log = createRequestLog(deps, logger, {
 			projectId: source.projectId,
 			sourceId,
-			receivedAt: now,
+			receivedAt: deps.now(),
 			headers,
 			contentType,
 		});
@@ -210,6 +209,7 @@ export function ingressRoutes() {
 			return unavailable("lookup_failed");
 		}
 
+		const now = deps.now();
 		const eventId = newId("evt", now);
 		const deliveryId = newId("dlv", now);
 		const payloadSha256 = await sha256Hex(body);
