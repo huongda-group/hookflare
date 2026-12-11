@@ -18,8 +18,11 @@ export function RequestFilters({
 }) {
 	const [eventId, setEventId] = useState(value.event_id ?? "");
 
+	const [hint, setHint] = useState<string | null>(null);
+
 	useEffect(() => {
 		setEventId(value.event_id ?? "");
+		setHint(null);
 	}, [value.event_id]);
 
 	const toggleOutcome = (o: IngressOutcome) => {
@@ -29,7 +32,15 @@ export function RequestFilters({
 		onApply({ outcome: cur.size ? [...cur] : undefined });
 	};
 
-	const commit = () => onApply({ event_id: eventId.trim() || undefined });
+	const commit = () => {
+		const v = eventId.trim();
+		if (v && !v.startsWith("evt_")) {
+			setHint("Event IDs start with evt_.");
+			return;
+		}
+		setHint(null);
+		onApply({ event_id: v || undefined });
+	};
 
 	return (
 		<div className="space-y-3">
@@ -50,6 +61,11 @@ export function RequestFilters({
 						onChange={(e) => setEventId(e.target.value)}
 						onKeyDown={(e) => e.key === "Enter" && commit()}
 					/>
+					{hint ? (
+						<p role="alert" className="text-xs text-destructive">
+							{hint}
+						</p>
+					) : null}
 				</FormField>
 				<Button type="button" onClick={commit}>
 					Apply filters

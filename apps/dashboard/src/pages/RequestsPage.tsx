@@ -28,7 +28,10 @@ export function RequestsPage({
 	search: RequestsSearch;
 	setSearch: (s: Partial<RequestsSearch>) => void;
 }) {
-	const [selected, setSelected] = useState<string | null>(null);
+	const [pick, setPick] = useState<{ projectId: string; id: string } | null>(
+		null,
+	);
+	const selected = pick?.projectId === projectId ? pick.id : null;
 	const filters = { ...search, project_id: projectId };
 	const query = useRequestsPage(filters);
 	return (
@@ -49,7 +52,7 @@ export function RequestsPage({
 						Clear filters
 					</Button>
 				}
-				onRowClick={(r) => setSelected(r.id)}
+				onRowClick={(r) => setPick({ projectId, id: r.id })}
 				columns={[
 					{ header: "Received", cell: (r) => <TimeText ms={r.received_at} /> },
 					{
@@ -108,7 +111,7 @@ export function RequestsPage({
 				<RequestDetailPanel
 					requestId={selected}
 					projectId={projectId}
-					onClose={() => setSelected(null)}
+					onClose={() => setPick(null)}
 				/>
 			) : null}
 		</div>

@@ -109,6 +109,30 @@ describe("Requests", () => {
 		await waitFor(() => expect(input).toHaveValue("evt_3"));
 	});
 
+	it("shows a hint instead of sending an event ID without the evt_ prefix", async () => {
+		const seen: URLSearchParams[] = [];
+		server.use(
+			http.get(apiUrl("/requests"), ({ request }) => {
+				seen.push(new URL(request.url).searchParams);
+				return HttpResponse.json({ data: [], next_cursor: null });
+			}),
+		);
+		const { user, router } = renderApp("/requests?project_id=prj_1");
+		const input = await screen.findByLabelText("Event ID");
+		await user.type(input, "abc{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Event IDs start with evt_.",
+		);
+		expect(router.state.location.search.event_id).toBeUndefined();
+		expect(seen.every((p) => !p.has("event_id"))).toBe(true);
+		await user.clear(input);
+		await user.type(input, "evt_2{Enter}");
+		await waitFor(() =>
+			expect(router.state.location.search.event_id).toBe("evt_2"),
+		);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
 	it("applies a source and a time preset", async () => {
 		const seen: URLSearchParams[] = [];
 		server.use(
@@ -208,6 +232,34 @@ describe("Requests", () => {
 			await within(dialog).findByText("content-type:"),
 		).toBeInTheDocument();
 		await user.keyboard("{Escape}");
+		await waitFor(() =>
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+		);
+	});
+
+	it("closes the detail panel when the project changes", async () => {
+		server.use(
+			http.get(apiUrl("/projects"), () =>
+				HttpResponse.json({
+					data: [
+						project({ id: "prj_1", name: "Payments" }),
+						project({ id: "prj_2", name: "Ledger" }),
+					],
+					next_cursor: null,
+				}),
+			),
+			listOf(ingressRequest()),
+			http.get(apiUrl("/requests/req_1"), () =>
+				HttpResponse.json(ingressRequest()),
+			),
+		);
+		const { user, router } = renderApp("/requests?project_id=prj_1");
+		await user.click(await screen.findByText("pi_123"));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		await router.navigate({
+			to: "/requests",
+			search: { project_id: "prj_2" },
+		});
 		await waitFor(() =>
 			expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
 		);
