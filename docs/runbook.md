@@ -18,11 +18,11 @@ In commands below, replace `<config>`, `<db-name>`, `<backup-prefix>`, and `<ver
 1. Install dependencies and authenticate Wrangler to the intended account. Create resources named in the selected config. For staging:
 
    ```bash
-   pnpm exec wrangler d1 create hookflare-staging --config apps/gateway/wrangler.staging.jsonc
+   pnpm exec wrangler d1 create hookflare-staging --config apps/gateway/wrangler.staging.jsonc --update-config=false
    pnpm exec wrangler queues create hookflare-deliveries-staging
    pnpm exec wrangler queues create hookflare-deliveries-dlq-staging
-   pnpm exec wrangler r2 bucket create hookflare-payloads-staging
-   pnpm exec wrangler r2 bucket create hookflare-backups-staging
+   pnpm exec wrangler r2 bucket create hookflare-payloads-staging --update-config=false
+   pnpm exec wrangler r2 bucket create hookflare-backups-staging --update-config=false
    ```
 
 2. Put the returned D1 ID in the config. Check `DB`, `QUEUE`, `PAYLOADS`, `BACKUPS`, Durable Object/Workflow bindings, cron triggers, and distinct rate-limit namespaces. Set `PUBLIC_BASE_URL` if the ingress origin needs an explicit value. Configure backup bucket protection deliberately; do not assume a bucket lock exists merely because the bucket exists.
@@ -40,7 +40,7 @@ In commands below, replace `<config>`, `<db-name>`, `<backup-prefix>`, and `<ver
 
 See [login](login.md), [API tokens](api-tokens.md), and the [root quick start](../README.md) for account and first-webhook details.
 
-**Deploy button.** The root [`wrangler.jsonc`](../wrangler.jsonc) exists only for the README's **Deploy to Cloudflare** button: it has repo-root paths and no `database_id`, so the button provisions fresh resources in the deployer's account. [`scripts/tests/config-parity.test.mjs`](../scripts/tests/config-parity.test.mjs) keeps it in parity with `apps/gateway/wrangler.jsonc`; change both together. On Workers Builds (`WORKERS_CI=1`), `scripts/deploy.mjs` switches to the root config and runs only migrate and deploy, with no restore point, smoke, or record file; root `.dev.vars.example` lists only `SECRETS_KEY`, and `package.json` → `cloudflare.bindings` holds the setup-page descriptions. Button provisioning (queue DLQ, Workflows, SQLite Durable Object) and the pnpm 12 / Node 24 toolchain on Workers Builds are **(verify on staging in drill)**.
+**Deploy button.** The root [`wrangler.jsonc`](../wrangler.jsonc) exists only for the README's **Deploy to Cloudflare** button: it has repo-root paths and no `database_id`, so the button provisions fresh resources in the deployer's account. [`scripts/tests/config-parity.test.mjs`](../scripts/tests/config-parity.test.mjs) keeps it in parity with `apps/gateway/wrangler.jsonc`; change both together. On Workers Builds (`WORKERS_CI=1`), `scripts/deploy.mjs` switches to the root config and runs only migrate and deploy, with no restore point, smoke, or record file. It accepts only the production `--config` (so a Workers Builds deploy command such as `pnpm deploy:staging` fails instead of deploying the root config), and a failed run after migrate starts warns that migrations may have been applied. Resource-create commands pass `--update-config=false`, because Wrangler otherwise offers to add the new binding to the root `wrangler.jsonc` it finds from the repo root; root `.dev.vars.example` lists only `SECRETS_KEY`, and `package.json` → `cloudflare.bindings` holds the setup-page descriptions. Button provisioning (queue DLQ, Workflows, SQLite Durable Object) and the pnpm 12 / Node 24 toolchain on Workers Builds are **(verify on staging in drill)**.
 
 ## Deploy and smoke
 

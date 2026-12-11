@@ -73,7 +73,7 @@ Requires a Cloudflare account on **Workers Paid**. Click the **Deploy to Cloudfl
 
 1. On the setup page, enter `SECRETS_KEY` (generate it with `openssl rand -base64 32` and keep it in your password manager). Leave the Build command (`pnpm run build`) and the Deploy command (`pnpm run deploy`) as prefilled.
 2. When the deploy finishes, open `https://<your-worker-domain>/` and create the first admin immediately, before the URL is shared (see [step 5](#option-b-deploy-to-cloudflare) of Option B).
-3. Turnstile and `PUBLIC_BASE_URL` are optional and can be set later in the new repository (see [step 3](#option-b-deploy-to-cloudflare) of Option B).
+3. Turnstile and `PUBLIC_BASE_URL` are optional. To set them later, edit `vars` in the root `wrangler.jsonc` of the new repository (not `apps/gateway/wrangler.jsonc`, which Workers Builds does not read) and push; add `TURNSTILE_SECRET_KEY` as a secret in the Worker's Settings → Variables and Secrets in the Cloudflare dashboard. Set both Turnstile values or neither (see [step 3](#option-b-deploy-to-cloudflare) of Option B).
 
 Every push to the new repository redeploys through [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/). That path applies D1 migrations and deploys, but records no restore point and runs no smoke test; for those, deploy with `pnpm run deploy` from a clone as in Option B.
 
@@ -109,11 +109,11 @@ Each deployment is one isolated environment (production and staging are separate
 
 ```bash
 pnpm exec wrangler login
-pnpm exec wrangler d1 create hookflare
+pnpm exec wrangler d1 create hookflare --update-config=false
 pnpm exec wrangler queues create hookflare-deliveries
 pnpm exec wrangler queues create hookflare-deliveries-dlq
-pnpm exec wrangler r2 bucket create hookflare-payloads
-pnpm exec wrangler r2 bucket create hookflare-backups
+pnpm exec wrangler r2 bucket create hookflare-payloads --update-config=false
+pnpm exec wrangler r2 bucket create hookflare-backups --update-config=false
 ```
 
 Put the `database_id` printed by `d1 create` into `apps/gateway/wrangler.jsonc` → `d1_databases[0].database_id` (the committed value is the maintainers' production database). The ingress and login rate limiters, cron triggers, the `DestinationLimiter` Durable Object, and the `hookflare-archive`/`hookflare-backup` Workflows are declared in the config and created by the deploy.
