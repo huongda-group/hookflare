@@ -114,9 +114,11 @@ export async function newDead(
 	const from = await readDeadCursor(db);
 	let to = now - DEAD_CURSOR_LAG_MS;
 	const active = new Map<string, ActiveAlert>();
+	let moved = from === null;
 	if (from !== null && to > from) {
 		const scanned = await scanDead(db, from, to);
 		to = scanned.to;
+		moved = scanned.rows.length > 0;
 		for (const r of scanned.rows) {
 			const a = active.get(r.destination_id) ?? {
 				rule: "new_dead" as const,
@@ -152,7 +154,7 @@ export async function newDead(
 			});
 		}
 	}
-	return { active: [...active.values()], cursor: { from, to } };
+	return { active: [...active.values()], cursor: { from, to, moved } };
 }
 
 type DeadRow = {
@@ -247,7 +249,7 @@ export async function d1Storage(
 
 export type Evaluation = {
 	active: ActiveAlert[];
-	deadCursor: { from: number | null; to: number };
+	deadCursor: { from: number | null; to: number; moved: boolean };
 };
 
 export const ARCHIVE_STUCK_AFTER_MS = 48 * 3_600_000;

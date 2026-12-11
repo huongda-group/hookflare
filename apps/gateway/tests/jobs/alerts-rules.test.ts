@@ -137,6 +137,22 @@ describe("stuck_pending", () => {
 });
 
 describe("new_dead (M5-13)", () => {
+	it("reports moved=false for an empty scan and true otherwise", async () => {
+		expect((await newDead(deps.db, RULES, [], NOW)).cursor.moved).toBe(true);
+		await deps.db.insert(settings).values({
+			key: DEAD_CURSOR_KEY,
+			valueJson: JSON.stringify({ at: NOW - 60_000 }),
+			updatedAt: 1,
+		});
+		expect((await newDead(deps.db, RULES, [], NOW)).cursor.moved).toBe(false);
+		const p = await seedPipeline(deps);
+		await seedDelivery(deps, p, {
+			status: "dead",
+			delivery: { completedAt: NOW - 30_000 },
+		});
+		expect((await newDead(deps.db, RULES, [], NOW)).cursor.moved).toBe(true);
+	});
+
 	it("initialises a missing cursor without alerting on history", async () => {
 		const p = await seedPipeline(deps);
 		await seedDelivery(deps, p, {
@@ -145,7 +161,7 @@ describe("new_dead (M5-13)", () => {
 		});
 		const r = await newDead(deps.db, RULES, [], NOW);
 		expect(r.active).toEqual([]);
-		expect(r.cursor).toEqual({ from: null, to: NOW - 10_000 });
+		expect(r.cursor).toEqual({ from: null, to: NOW - 10_000, moved: true });
 	});
 
 	it("treats a cursor without a numeric `at` as missing and restarts without alerting", async () => {
@@ -161,7 +177,7 @@ describe("new_dead (M5-13)", () => {
 		});
 		const r = await newDead(deps.db, RULES, [], NOW);
 		expect(r.active).toEqual([]);
-		expect(r.cursor).toEqual({ from: null, to: NOW - 10_000 });
+		expect(r.cursor).toEqual({ from: null, to: NOW - 10_000, moved: true });
 	});
 
 	it("groups new dead deliveries by destination and keeps the 5 newest IDs", async () => {
@@ -183,7 +199,11 @@ describe("new_dead (M5-13)", () => {
 		const mine = r.active.find((x) => x.resourceId === p.destination.id);
 		expect(mine?.details).toMatchObject({ new_dead: 6 });
 		expect(mine?.details.delivery_ids).toEqual(ids.slice(1).reverse());
-		expect(r.cursor).toEqual({ from: NOW - 60_000, to: NOW - 10_000 });
+		expect(r.cursor).toEqual({
+			from: NOW - 60_000,
+			to: NOW - 10_000,
+			moved: true,
+		});
 	});
 
 	it("stays active during the quiet period and lets go after it", async () => {
