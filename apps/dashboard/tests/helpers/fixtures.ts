@@ -99,6 +99,7 @@ export const webhookEvent = (o: Partial<WebhookEvent> = {}): WebhookEvent => ({
 	content_type: "application/json",
 	size_bytes: 17,
 	payload_sha256: "0".repeat(64),
+	request_count: 1,
 	deliveries: [delivery()],
 	...o,
 });

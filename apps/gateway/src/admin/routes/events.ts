@@ -14,6 +14,7 @@ import {
 	latestDeliveries,
 	searchEvents,
 } from "../../core/db/events";
+import { countEventRequests } from "../../core/db/ingress-requests";
 import { loadPayload } from "../../core/payloads";
 import { requirePermission } from "../auth/permission";
 import { decodeCursor, encodeCursor } from "../cursor";
@@ -208,6 +209,7 @@ export function eventRoutes() {
 		);
 		if (!detail) return c.json({ error: "not_found" }, 404);
 		const { event, deliveries } = detail;
+		const requestCount = await countEventRequests(c.var.deps.db, event.id);
 		return c.json({
 			id: event.id,
 			project_id: event.projectId,
@@ -218,6 +220,7 @@ export function eventRoutes() {
 			content_type: event.contentType,
 			size_bytes: event.sizeBytes,
 			payload_sha256: event.payloadSha256,
+			request_count: requestCount,
 			deliveries: deliveries.map((d) => ({
 				...toDelivery(d),
 				attempts: d.attempts.map(toAttempt),

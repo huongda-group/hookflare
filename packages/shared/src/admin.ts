@@ -268,7 +268,7 @@ export type WebhookEvent = {
 	content_type: string | null;
 	size_bytes: number;
 	payload_sha256: string;
-	request_count?: number;
+	request_count: number;
 	deliveries: Delivery[];
 };
 

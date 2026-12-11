@@ -14,6 +14,7 @@ import { failureRoutes } from "./routes/failures";
 import { meRoutes } from "./routes/me";
 import { overviewRoutes } from "./routes/overview";
 import { projectRoutes } from "./routes/projects";
+import { requestRoutes } from "./routes/requests";
 import { settingsRoutes } from "./routes/settings";
 import { sourceRoutes } from "./routes/sources";
 import { ssoProviderRoutes } from "./routes/sso-providers";
@@ -45,6 +46,7 @@ export function adminRoutes() {
 	routes.route("/destinations", destinationRoutes());
 	routes.route("/sources", sourceRoutes());
 	routes.route("/events", eventRoutes());
+	routes.route("/requests", requestRoutes());
 	routes.route("/failures", failureRoutes());
 	routes.route("/alerts", alertRoutes());
 	routes.route("/alert-channels", alertChannelRoutes());
