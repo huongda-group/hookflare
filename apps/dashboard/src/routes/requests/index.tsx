@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useActiveProject } from "@/lib/project-selection";
-import { RequestsPage, requestsSearch } from "@/pages/RequestsPage";
+import { requestsSearch } from "@/lib/queries/requests";
+import { RequestsPage } from "@/pages/RequestsPage";
 
 export const Route = createFileRoute("/requests/")({
 	staticData: { pageTitle: "Requests" },

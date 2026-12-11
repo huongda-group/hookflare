@@ -244,8 +244,10 @@ function updateCollection(
 			void navigate({
 				...opts,
 				to: "/requests",
-				search: ({ outcome, from, to }) => ({
+				search: ({ source_id, event_id, outcome, from, to }) => ({
 					project_id,
+					source_id: switching ? undefined : source_id,
+					event_id: switching ? undefined : event_id,
 					outcome,
 					from,
 					to,

@@ -6,8 +6,8 @@ import { ResourcePicker } from "@/components/ResourcePicker";
 import { TimeRangeFilter } from "@/components/TimeRangeFilter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { RequestsSearch } from "@/lib/queries/requests";
 import { cn } from "@/lib/utils";
-import type { RequestsSearch } from "@/pages/RequestsPage";
 
 export function RequestFilters({
 	value,

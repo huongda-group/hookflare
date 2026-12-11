@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { ingressRequest, project } from "../helpers/fixtures";
+import { ingressRequest, project, source } from "../helpers/fixtures";
 import { chooseProject, renderApp } from "../helpers/render";
 import { apiUrl, server } from "../helpers/server";
 
@@ -110,14 +110,40 @@ describe("Requests", () => {
 	});
 
 	it("applies a source and a time preset", async () => {
+		const seen: URLSearchParams[] = [];
+		server.use(
+			http.get(apiUrl("/sources"), () =>
+				HttpResponse.json({
+					data: [source({ id: "src_1", name: "Stripe" })],
+					next_cursor: null,
+				}),
+			),
+			http.get(apiUrl("/requests"), ({ request }) => {
+				seen.push(new URL(request.url).searchParams);
+				return HttpResponse.json({ data: [], next_cursor: null });
+			}),
+		);
 		const { user, router } = renderApp("/requests?project_id=prj_1");
 		await user.click(await screen.findByRole("button", { name: "Last 24h" }));
 		await waitFor(() =>
 			expect(router.state.location.search.from).toBeTypeOf("number"),
 		);
 		await user.click(await screen.findByLabelText("Source"));
-		await user.click(
-			await screen.findByRole("option", { name: /All sources/ }),
+		await user.click(await screen.findByRole("option", { name: /Stripe/ }));
+		await waitFor(() =>
+			expect(router.state.location.search.source_id).toBe("src_1"),
+		);
+		await waitFor(() => expect(seen.at(-1)?.get("source_id")).toBe("src_1"));
+	});
+
+	it("keeps deep-link filters when stamping the active project", async () => {
+		const { router } = renderApp("/requests?event_id=evt_1&source_id=src_1");
+		await waitFor(() =>
+			expect(router.state.location.search).toMatchObject({
+				project_id: "prj_1",
+				event_id: "evt_1",
+				source_id: "src_1",
+			}),
 		);
 	});
 
@@ -150,6 +176,7 @@ describe("Requests", () => {
 			}),
 		);
 		expect(router.state.location.search.source_id).toBeUndefined();
+		expect(router.state.location.search.event_id).toBeUndefined();
 	});
 
 	it("shows the empty state and clears filters from it", async () => {

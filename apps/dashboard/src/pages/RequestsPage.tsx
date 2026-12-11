@@ -1,10 +1,6 @@
-import {
-	INGRESS_OUTCOMES,
-	type IngressRequestSummary,
-} from "@hookflare/shared";
+import type { IngressRequestSummary } from "@hookflare/shared";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { z } from "zod";
 import { CursorTable } from "@/components/CursorTable";
 import { OutcomeBadge } from "@/components/OutcomeBadge";
 import { RequestDetailPanel } from "@/components/RequestDetailPanel";
@@ -12,18 +8,8 @@ import { RequestFilters } from "@/components/RequestFilters";
 import { ResourceLabel } from "@/components/ResourceLabel";
 import { TimeText } from "@/components/TimeText";
 import { Button } from "@/components/ui/button";
-import { useRequestsPage } from "@/lib/queries/requests";
+import { type RequestsSearch, useRequestsPage } from "@/lib/queries/requests";
 import { formatBytes } from "@/lib/time";
-
-export const requestsSearch = z.object({
-	project_id: z.string().optional().catch(undefined),
-	source_id: z.string().optional().catch(undefined),
-	outcome: z.array(z.enum(INGRESS_OUTCOMES)).optional().catch(undefined),
-	event_id: z.string().optional().catch(undefined),
-	from: z.coerce.number().optional().catch(undefined),
-	to: z.coerce.number().optional().catch(undefined),
-});
-export type RequestsSearch = z.infer<typeof requestsSearch>;
 
 const CLEARED: Partial<RequestsSearch> = {
 	source_id: undefined,
