@@ -1,0 +1,217 @@
+import type { IngressOutcome } from "@hookflare/shared";
+import {
+	addIngressRequestCount,
+	insertIngressRequest,
+} from "../core/db/ingress-requests";
+import { newId } from "../core/ids";
+import type { Logger } from "../core/log";
+import type { Deps } from "../deps";
+
+export const HEADER_CAP_BYTES = 8192;
+export const FULL_ROW_LIMIT = 20;
+export const WINDOW_MS = 60_000;
+export const FLUSH_INTERVAL_MS = 10_000;
+
+export type RequestLogBase = {
+	projectId: string;
+	sourceId: string;
+	receivedAt: number;
+	headers: Record<string, string>;
+	contentType: string | null;
+};
+
+export type RequestLogEntry = {
+	outcome: IngressOutcome;
+	httpStatus: number;
+	reason?: string;
+	eventId?: string;
+	providerEventId?: string | null;
+	sizeBytes?: number;
+	payloadSha256?: string;
+};
+
+type AggState = {
+	rowId: string;
+	windowStart: number;
+	pending: number;
+	lastFlush: number;
+	inserted: Promise<void>;
+};
+
+type Budget = { windowStart: number; used: number };
+
+const UNAUTHENTICATED_OUTCOMES = new Set<IngressOutcome>([
+	"unauthorized",
+	"invalid_request",
+	"payload_too_large",
+]);
+
+const aggregates = new Map<string, AggState>();
+const budgets = new Map<string, Budget>();
+const encoder = new TextEncoder();
+
+export function resetRequestLogState(): void {
+	aggregates.clear();
+	budgets.clear();
+}
+
+function serializedBytes(headers: Record<string, string>): number {
+	return encoder.encode(JSON.stringify(headers)).length;
+}
+
+export function capHeaders(
+	headers: Record<string, string>,
+	maxBytes = HEADER_CAP_BYTES,
+): { headers: Record<string, string>; truncated: boolean } {
+	if (serializedBytes(headers) <= maxBytes) {
+		return { headers, truncated: false };
+	}
+	const largestFirst = Object.keys(headers).sort(
+		(a, b) => headers[b].length - headers[a].length,
+	);
+	const dropped = new Set<string>();
+	let kept = headers;
+	for (const key of largestFirst) {
+		if (serializedBytes(kept) <= maxBytes) {
+			break;
+		}
+		dropped.add(key);
+		kept = Object.fromEntries(
+			Object.entries(headers).filter(([name]) => !dropped.has(name)),
+		);
+	}
+	return { headers: kept, truncated: true };
+}
+
+function takeFullRowBudget(sourceId: string, now: number): boolean {
+	const current = budgets.get(sourceId);
+	const budget =
+		current && now - current.windowStart < WINDOW_MS
+			? current
+			: { windowStart: now, used: 0 };
+	budgets.set(sourceId, budget);
+	if (budget.used >= FULL_ROW_LIMIT) {
+		return false;
+	}
+	budget.used++;
+	return true;
+}
+
+function shouldAggregate(
+	outcome: IngressOutcome,
+	sourceId: string,
+	now: number,
+): boolean {
+	if (outcome === "rate_limited") {
+		return true;
+	}
+	if (UNAUTHENTICATED_OUTCOMES.has(outcome)) {
+		return !takeFullRowBudget(sourceId, now);
+	}
+	return false;
+}
+
+export function createRequestLog(
+	deps: Deps,
+	logger: Logger,
+	base: RequestLogBase,
+): { record(entry: RequestLogEntry): void } {
+	const guarded = (entry: RequestLogEntry, work: Promise<void>) => {
+		deps.defer(
+			work.catch((err) =>
+				logger.error("ingress.request_log_failed", {
+					source_id: base.sourceId,
+					outcome: entry.outcome,
+					error: String(err),
+				}),
+			),
+		);
+	};
+
+	const flush = (entry: RequestLogEntry, state: AggState, now: number) => {
+		const delta = state.pending;
+		state.pending = 0;
+		state.lastFlush = now;
+		guarded(
+			entry,
+			state.inserted.then(() =>
+				addIngressRequestCount(deps.db, state.rowId, delta),
+			),
+		);
+	};
+
+	const startWindow = (entry: RequestLogEntry, key: string, now: number) => {
+		const rowId = newId("req", now);
+		const inserted = insertIngressRequest(deps.db, {
+			id: rowId,
+			projectId: base.projectId,
+			sourceId: base.sourceId,
+			receivedAt: now,
+			outcome: entry.outcome,
+			httpStatus: entry.httpStatus,
+			reason: entry.reason,
+			headersJson: null,
+			contentType: base.contentType,
+			count: 1,
+			aggregated: true,
+		});
+		guarded(entry, inserted);
+		aggregates.set(key, {
+			rowId,
+			windowStart: now,
+			pending: 0,
+			lastFlush: now,
+			inserted,
+		});
+	};
+
+	const recordAggregated = (entry: RequestLogEntry, now: number) => {
+		const key = `${base.sourceId}:${entry.outcome}`;
+		const state = aggregates.get(key);
+		if (!state || now - state.windowStart >= WINDOW_MS) {
+			if (state && state.pending > 0) {
+				flush(entry, state, now);
+			}
+			startWindow(entry, key, now);
+			return;
+		}
+		state.pending++;
+		if (now - state.lastFlush >= FLUSH_INTERVAL_MS) {
+			flush(entry, state, now);
+		}
+	};
+
+	const recordFull = (entry: RequestLogEntry) => {
+		const capped = capHeaders(base.headers);
+		guarded(
+			entry,
+			insertIngressRequest(deps.db, {
+				id: newId("req", base.receivedAt),
+				projectId: base.projectId,
+				sourceId: base.sourceId,
+				receivedAt: base.receivedAt,
+				outcome: entry.outcome,
+				httpStatus: entry.httpStatus,
+				reason: entry.reason,
+				eventId: entry.eventId,
+				providerEventId: entry.providerEventId,
+				headersJson: capped.headers,
+				headersTruncated: capped.truncated,
+				contentType: base.contentType,
+				sizeBytes: entry.sizeBytes,
+				payloadSha256: entry.payloadSha256,
+			}),
+		);
+	};
+
+	return {
+		record(entry) {
+			const now = deps.now();
+			if (shouldAggregate(entry.outcome, base.sourceId, now)) {
+				recordAggregated(entry, now);
+				return;
+			}
+			recordFull(entry);
+		},
+	};
+}
