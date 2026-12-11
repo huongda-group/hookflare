@@ -1,6 +1,6 @@
 {
 	"name": "@huongda-group/hookflare",
-	"version": "1.2.0",
+	"version": "1.2.1",
 	"private": false,
 	"packageManager": "pnpm@12.22.0",
 	"scripts": {
