@@ -18,6 +18,7 @@ import {
 	eventIdConfigError,
 	eventSearchQuery,
 	failuresQuery,
+	ingressRequestSearchQuery,
 	isAllowedAlertUrl,
 	isAllowedOidcUrl,
 	listQuery,
@@ -765,5 +766,50 @@ describe("sso providers", () => {
 			createUserRequest.safeParse({ username: "ops.bot", role: "operator" })
 				.success,
 		).toBe(false);
+	});
+});
+
+describe("ingress request log contract", () => {
+	const legacyStorage = {
+		archive_enabled: true,
+		hot_retention_days: 30,
+		failed_retention_days: 90,
+		archive_retention_days: null,
+		audit_retention_days: 365,
+		backup_enabled: true,
+		backup_retention_days: 35,
+	};
+	it("storage settings default ingress_log_retention_days to 14 when missing", () => {
+		expect(
+			storageSettingsSchema.parse(legacyStorage).ingress_log_retention_days,
+		).toBe(14);
+		expect(DEFAULT_STORAGE_SETTINGS.ingress_log_retention_days).toBe(14);
+	});
+	it("storage settings reject ingress_log_retention_days outside 1..90", () => {
+		const parse = (days: number) =>
+			storageSettingsSchema.safeParse({
+				...legacyStorage,
+				ingress_log_retention_days: days,
+			}).success;
+		expect(parse(0)).toBe(false);
+		expect(parse(91)).toBe(false);
+		expect(parse(1)).toBe(true);
+		expect(parse(90)).toBe(true);
+	});
+	it("ingress request search accepts repeated outcomes and rejects unknown ones", () => {
+		expect(
+			ingressRequestSearchQuery.safeParse({
+				outcome: ["duplicate", "unauthorized"],
+			}).success,
+		).toBe(true);
+		expect(
+			ingressRequestSearchQuery.safeParse({ outcome: ["nope"] }).success,
+		).toBe(false);
+		expect(
+			ingressRequestSearchQuery.safeParse({ event_id: "dlv_x" }).success,
+		).toBe(false);
+		expect(
+			ingressRequestSearchQuery.safeParse({ event_id: "evt_x" }).success,
+		).toBe(true);
 	});
 });

@@ -68,6 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
 		audit_retention_days: 365,
 		backup_enabled: true,
 		backup_retention_days: 35,
+		ingress_log_retention_days: 14,
 	},
 	storage_updated_at: null,
 	archive_last_run: null,
