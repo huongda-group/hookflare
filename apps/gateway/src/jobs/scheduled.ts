@@ -47,6 +47,7 @@ export async function runScheduled(cron: string, deps: Deps): Promise<void> {
 		} catch (err) {
 			logger.error("alerts.failed", { error: String(err) });
 		}
+		await beatSafe(deps, logger, succeeded);
 		try {
 			const count = await purgeExpiredSessions(deps.db, deps.now());
 			logger.info("sessions.purged", { count });
@@ -61,7 +62,6 @@ export async function runScheduled(cron: string, deps: Deps): Promise<void> {
 		} catch (err) {
 			logger.error("ingress_log.purge_failed", { error: String(err) });
 		}
-		await beatSafe(deps, logger, succeeded);
 		return;
 	}
 	if (cron === ROLLUP_CRON) {

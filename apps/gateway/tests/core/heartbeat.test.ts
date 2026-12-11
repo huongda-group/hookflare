@@ -143,6 +143,28 @@ describe("runScheduled heartbeat writes", () => {
 		}
 	});
 
+	it("writes the heartbeat before the purges run", async () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const deps = faultyDeps(testDeps(), {
+				d1: [
+					{
+						match: /\$\.first_at|delete from "sessions"/,
+						on: { nth: 1 },
+					},
+				],
+			});
+			await runScheduled(RECONCILE_CRON, deps);
+			const msgs = err.mock.calls.map((c) => JSON.parse(String(c[0])).msg);
+			expect(msgs).toContain("heartbeat.failed");
+			expect(msgs).not.toContain("sessions.purge_failed");
+		} finally {
+			log.mockRestore();
+			err.mockRestore();
+		}
+	});
+
 	it("beats only reconcile when alerts fails, keeping the old alerts_at", async () => {
 		const log = vi.spyOn(console, "log").mockImplementation(() => {});
 		const err = vi.spyOn(console, "error").mockImplementation(() => {});
