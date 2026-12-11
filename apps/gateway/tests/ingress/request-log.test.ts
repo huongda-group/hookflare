@@ -56,7 +56,30 @@ async function setup(overrides: Partial<Deps> = {}) {
 			.orderBy(asc(ingressRequests.receivedAt), asc(ingressRequests.id))
 			.all();
 	};
-	return { deps, p, logger, record, advance, rows };
+	const settle = () => flushDeferred(deps);
+	return { deps, p, logger, record, advance, rows, settle };
+}
+
+async function setupFirstInsertFailing() {
+	let failures = 0;
+	const env = testDeps().env;
+	const realDb = testDeps({ env }).db;
+	const flakyDb = new Proxy(realDb, {
+		get(target, prop, receiver) {
+			if (prop === "insert" && failures > 0) {
+				failures--;
+				return () => ({
+					values: () => Promise.reject(new Error("D1_ERROR: insert failed")),
+				});
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	}) as Db;
+	const ctx = await setup({ env, db: flakyDb });
+	failures = 1;
+	const rateLimited = () =>
+		ctx.record({ outcome: "rate_limited", httpStatus: 429 });
+	return { ...ctx, record: rateLimited };
 }
 
 const unauthorized: RequestLogEntry = {
@@ -103,6 +126,15 @@ describe("capHeaders", () => {
 		expect(result.headers["x-small"]).toBe("s");
 		expect(result.headers["x-medium"]).toBe("m".repeat(10));
 		expect(Object.keys(result.headers).length).toBeGreaterThan(2);
+	});
+
+	it("drops by UTF-8 value size, not character count", () => {
+		const headers = { "x-a": "é".repeat(12), "x-b": "b".repeat(20) };
+		const result = capHeaders(headers, 40);
+		expect(result).toEqual({
+			headers: { "x-b": "b".repeat(20) },
+			truncated: true,
+		});
 	});
 
 	it("counts UTF-8 bytes, not characters", () => {
@@ -182,8 +214,9 @@ describe("createRequestLog", () => {
 	});
 
 	it("does not flush before the flush interval", async () => {
-		const { record, advance, rows } = await setup();
+		const { record, advance, rows, settle } = await setup();
 		repeat(23, () => record(unauthorized));
+		await settle();
 		advance(9_999);
 		record(unauthorized);
 		const all = await rows();
@@ -221,8 +254,9 @@ describe("createRequestLog", () => {
 	});
 
 	it("a new window resets the budget and flushes the old remainder", async () => {
-		const { record, advance, rows } = await setup();
+		const { record, advance, rows, settle } = await setup();
 		repeat(23, () => record(unauthorized));
+		await settle();
 		advance(WINDOW_MS);
 		repeat(21, () => record(unauthorized));
 		const all = await rows();
@@ -238,8 +272,9 @@ describe("createRequestLog", () => {
 	});
 
 	it("rate_limited is always aggregated with null headers", async () => {
-		const { record, advance, rows } = await setup();
+		const { record, advance, rows, settle } = await setup();
 		record({ outcome: "rate_limited", httpStatus: 429 });
+		await settle();
 		advance(1_000);
 		record({ outcome: "rate_limited", httpStatus: 429 });
 		advance(WINDOW_MS);
@@ -280,6 +315,22 @@ describe("createRequestLog", () => {
 		expect(all.map((r) => r.count)).toEqual([1, 1]);
 	});
 
+	it("keeps pending counts until the aggregated row insert has resolved", async () => {
+		const { record, advance, rows, settle } = await setup();
+		const rateLimited: RequestLogEntry = {
+			outcome: "rate_limited",
+			httpStatus: 429,
+		};
+		record(rateLimited);
+		advance(FLUSH_INTERVAL_MS);
+		record(rateLimited);
+		record(rateLimited);
+		expect((await rows()).map((r) => r.count)).toEqual([1]);
+		await settle();
+		record(rateLimited);
+		expect((await rows()).map((r) => r.count)).toEqual([4]);
+	});
+
 	it("budgets are per source", async () => {
 		const { deps, record, rows } = await setup();
 		const other = await seedPipeline(deps);
@@ -289,6 +340,35 @@ describe("createRequestLog", () => {
 		expect(
 			(await rows(other.source.id)).filter((r) => r.aggregated),
 		).toHaveLength(0);
+	});
+
+	it("a failed aggregated insert is logged once and the next request starts a new row", async () => {
+		const { record, advance, rows, settle, logger } =
+			await setupFirstInsertFailing();
+		record();
+		record();
+		await settle();
+		advance(FLUSH_INTERVAL_MS);
+		record();
+		expect(await rows()).toMatchObject([
+			{ aggregated: true, count: 1, receivedAt: T0 + FLUSH_INTERVAL_MS },
+		]);
+		expect(logger.error).toHaveBeenCalledTimes(1);
+	});
+
+	it("a failed insert from an old window does not evict the new window", async () => {
+		const { record, advance, rows, settle, logger } =
+			await setupFirstInsertFailing();
+		record();
+		advance(WINDOW_MS);
+		record();
+		await settle();
+		advance(FLUSH_INTERVAL_MS);
+		record();
+		expect(await rows()).toMatchObject([
+			{ aggregated: true, count: 2, receivedAt: T0 + WINDOW_MS },
+		]);
+		expect(logger.error).toHaveBeenCalledTimes(1);
 	});
 
 	it("insert failure is logged and does not throw", async () => {

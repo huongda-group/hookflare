@@ -35,7 +35,7 @@ type AggState = {
 	windowStart: number;
 	pending: number;
 	lastFlush: number;
-	inserted: Promise<void>;
+	ready: boolean;
 };
 
 type Budget = { windowStart: number; used: number };
@@ -66,9 +66,10 @@ export function capHeaders(
 	if (serializedBytes(headers) <= maxBytes) {
 		return { headers, truncated: false };
 	}
-	const largestFirst = Object.keys(headers).sort(
-		(a, b) => headers[b].length - headers[a].length,
-	);
+	const largestFirst = Object.entries(headers)
+		.map(([name, value]) => ({ name, bytes: encoder.encode(value).length }))
+		.sort((a, b) => b.bytes - a.bytes)
+		.map(({ name }) => name);
 	const dropped = new Set<string>();
 	let kept = headers;
 	for (const key of largestFirst) {
@@ -129,21 +130,26 @@ export function createRequestLog(
 	};
 
 	const flush = (entry: RequestLogEntry, state: AggState, now: number) => {
+		if (!state.ready) {
+			return;
+		}
 		const delta = state.pending;
 		state.pending = 0;
 		state.lastFlush = now;
-		guarded(
-			entry,
-			state.inserted.then(() =>
-				addIngressRequestCount(deps.db, state.rowId, delta),
-			),
-		);
+		guarded(entry, addIngressRequestCount(deps.db, state.rowId, delta));
 	};
 
 	const startWindow = (entry: RequestLogEntry, key: string, now: number) => {
-		const rowId = newId("req", now);
+		const state: AggState = {
+			rowId: newId("req", now),
+			windowStart: now,
+			pending: 0,
+			lastFlush: now,
+			ready: false,
+		};
+		aggregates.set(key, state);
 		const inserted = insertIngressRequest(deps.db, {
-			id: rowId,
+			id: state.rowId,
 			projectId: base.projectId,
 			sourceId: base.sourceId,
 			receivedAt: now,
@@ -155,14 +161,20 @@ export function createRequestLog(
 			count: 1,
 			aggregated: true,
 		});
-		guarded(entry, inserted);
-		aggregates.set(key, {
-			rowId,
-			windowStart: now,
-			pending: 0,
-			lastFlush: now,
-			inserted,
-		});
+		guarded(
+			entry,
+			inserted.then(
+				() => {
+					state.ready = true;
+				},
+				(err: unknown) => {
+					if (aggregates.get(key) === state) {
+						aggregates.delete(key);
+					}
+					throw err;
+				},
+			),
+		);
 	};
 
 	const recordAggregated = (entry: RequestLogEntry, now: number) => {
