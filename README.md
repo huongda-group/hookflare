@@ -298,7 +298,7 @@ The Git-connected Workers Builds trigger runs `pnpm install --frozen-lockfile` a
 
 ## Dashboard
 
-Pages: Overview, Projects, Endpoints (sources and destinations), Events, Failures, Alerts, Archives, Audit log, and Settings (retry defaults, storage and backups, alert channels and rules, users). What a user can do depends on their role: **viewer** reads events and deliveries, **operator** also sees payloads, replays, and pauses/resumes destinations, **admin** also changes configuration (projects, endpoints, alert channels), manages users and settings, and reads the audit log.
+Pages: Overview, Projects, Endpoints (sources and destinations), Events, Requests, Failures, Alerts, Archives, Audit log, and Settings (retry defaults, storage and backups, alert channels and rules, users). What a user can do depends on their role: **viewer** reads events and deliveries, **operator** also sees payloads, replays, and pauses/resumes destinations, **admin** also changes configuration (projects, endpoints, alert channels), manages users and settings, and reads the audit log.
 
 For local development, run `pnpm dev` (create the first admin via the onboarding page — no token needed), plus `pnpm dev:dashboard` (Vite on port 5173, proxying `/api` to the Worker).
 
