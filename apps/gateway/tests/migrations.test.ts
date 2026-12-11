@@ -24,6 +24,7 @@ describe("baseline migration", () => {
 		expect(env.TEST_MIGRATIONS.map((m) => m.name)).toEqual([
 			"0000_baseline.sql",
 			"0001_foamy_ezekiel.sql",
+			"0002_long_mephisto.sql",
 		]);
 	});
 

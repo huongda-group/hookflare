@@ -1,3 +1,4 @@
+import { INGRESS_OUTCOMES } from "@hookflare/shared";
 import { sql } from "drizzle-orm";
 import {
 	check,
@@ -256,6 +257,52 @@ export const deliveries = sqliteTable(
 		index("deliveries_status_next_attempt_idx").on(t.status, t.nextAttemptAt),
 		index("deliveries_status_enqueued_idx").on(t.status, t.enqueuedAt),
 		index("deliveries_status_completed_idx").on(t.status, t.completedAt),
+	],
+);
+
+export const ingressRequests = sqliteTable(
+	"ingress_requests",
+	{
+		id: text("id").primaryKey(),
+		projectId: text("project_id")
+			.notNull()
+			.references(() => projects.id),
+		sourceId: text("source_id")
+			.notNull()
+			.references(() => sources.id),
+		receivedAt: integer("received_at").notNull(),
+		outcome: text("outcome", { enum: INGRESS_OUTCOMES }).notNull(),
+		httpStatus: integer("http_status").notNull(),
+		reason: text("reason"),
+		eventId: text("event_id"),
+		providerEventId: text("provider_event_id"),
+		headersJson: text("headers_json", { mode: "json" }).$type<
+			Record<string, string>
+		>(),
+		headersTruncated: integer("headers_truncated", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		contentType: text("content_type"),
+		sizeBytes: integer("size_bytes"),
+		payloadSha256: text("payload_sha256"),
+		count: integer("count").notNull().default(1),
+		aggregated: integer("aggregated", { mode: "boolean" })
+			.notNull()
+			.default(false),
+	},
+	(t) => [
+		check(
+			"ingress_requests_outcome_check",
+			inList("outcome", INGRESS_OUTCOMES),
+		),
+		index("ingress_requests_project_received_idx").on(
+			t.projectId,
+			t.receivedAt,
+			t.id,
+		),
+		index("ingress_requests_source_received_idx").on(t.sourceId, t.receivedAt),
+		index("ingress_requests_event_idx").on(t.eventId),
+		index("ingress_requests_received_idx").on(t.receivedAt),
 	],
 );
 
