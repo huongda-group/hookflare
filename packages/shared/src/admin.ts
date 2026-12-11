@@ -268,6 +268,7 @@ export type WebhookEvent = {
 	content_type: string | null;
 	size_bytes: number;
 	payload_sha256: string;
+	request_count: number;
 	deliveries: Delivery[];
 };
 
@@ -386,6 +387,28 @@ export const eventSearchQuery = z
 		message: "provider_event_id requires source_id",
 	});
 
+export const INGRESS_OUTCOMES = [
+	"accepted",
+	"duplicate",
+	"unauthorized",
+	"payload_too_large",
+	"invalid_request",
+	"rate_limited",
+	"unavailable",
+] as const;
+export type IngressOutcome = (typeof INGRESS_OUTCOMES)[number];
+
+export const ingressRequestSearchQuery = z.object({
+	project_id: projectId.optional(),
+	source_id: sourceId.optional(),
+	outcome: z.array(z.enum(INGRESS_OUTCOMES)).optional(),
+	event_id: z.string().startsWith("evt_").max(64).optional(),
+	from: epochMs.optional(),
+	to: epochMs.optional(),
+	limit: pageLimit,
+	cursor,
+});
+
 export const failuresQuery = z.object({
 	status: z.array(z.enum(FAILURE_STATUSES)).optional(),
 	project_id: projectId.optional(),
@@ -484,6 +507,26 @@ export type EventSummary = {
 		last_http_status: number | null;
 		next_attempt_at: number | null;
 	} | null;
+};
+export type IngressRequestSummary = {
+	id: string;
+	project_id: string;
+	source_id: string;
+	received_at: number;
+	outcome: IngressOutcome;
+	http_status: number;
+	reason: string | null;
+	event_id: string | null;
+	provider_event_id: string | null;
+	content_type: string | null;
+	size_bytes: number | null;
+	count: number;
+	aggregated: boolean;
+};
+export type IngressRequest = IngressRequestSummary & {
+	headers: Record<string, string> | null;
+	headers_truncated: boolean;
+	payload_sha256: string | null;
 };
 export type Failure = Omit<Delivery, "attempts"> & {
 	event_id: string;
@@ -830,6 +873,7 @@ export const storageSettingsSchema = z
 		audit_retention_days: z.number().int().min(30).max(36_500),
 		backup_enabled: z.boolean().default(true),
 		backup_retention_days: z.number().int().min(7).max(365).default(35),
+		ingress_log_retention_days: z.number().int().min(1).max(90).default(14),
 	})
 	.refine((v) => v.failed_retention_days >= v.hot_retention_days, {
 		path: ["failed_retention_days"],
@@ -848,6 +892,7 @@ export const DEFAULT_STORAGE_SETTINGS: StorageSettings = {
 	audit_retention_days: 365,
 	backup_enabled: true,
 	backup_retention_days: 35,
+	ingress_log_retention_days: 14,
 };
 
 export const ARCHIVE_KINDS = ["events", "audit"] as const;

@@ -24,6 +24,30 @@ describe("createDeps", () => {
 	});
 });
 
+describe("createDeps defer", () => {
+	it("defer hands work to the execution context", () => {
+		const waited: Promise<unknown>[] = [];
+		const deps = createDeps(testEnv(), {
+			waitUntil: (promise) => {
+				waited.push(promise);
+			},
+		});
+		const work = Promise.resolve(1);
+		deps.defer(work);
+		expect(waited).toEqual([work]);
+	});
+
+	it("defer without a context swallows rejections", async () => {
+		const unhandled = vi.fn();
+		process.on("unhandledRejection", unhandled);
+		const deps = createDeps(testEnv());
+		deps.defer(Promise.reject(new Error("x")));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		process.off("unhandledRejection", unhandled);
+		expect(unhandled).not.toHaveBeenCalled();
+	});
+});
+
 describe("createDeps outbound and limiter seams", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();

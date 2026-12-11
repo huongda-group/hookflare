@@ -18,11 +18,11 @@ In commands below, replace `<config>`, `<db-name>`, `<backup-prefix>`, and `<ver
 1. Install dependencies and authenticate Wrangler to the intended account. Create resources named in the selected config. For staging:
 
    ```bash
-   pnpm exec wrangler d1 create hookflare-staging --config apps/gateway/wrangler.staging.jsonc
+   pnpm exec wrangler d1 create hookflare-staging --config apps/gateway/wrangler.staging.jsonc --update-config=false
    pnpm exec wrangler queues create hookflare-deliveries-staging
    pnpm exec wrangler queues create hookflare-deliveries-dlq-staging
-   pnpm exec wrangler r2 bucket create hookflare-payloads-staging
-   pnpm exec wrangler r2 bucket create hookflare-backups-staging
+   pnpm exec wrangler r2 bucket create hookflare-payloads-staging --update-config=false
+   pnpm exec wrangler r2 bucket create hookflare-backups-staging --update-config=false
    ```
 
 2. Put the returned D1 ID in the config. Check `DB`, `QUEUE`, `PAYLOADS`, `BACKUPS`, Durable Object/Workflow bindings, cron triggers, and distinct rate-limit namespaces. Set `PUBLIC_BASE_URL` if the ingress origin needs an explicit value. Configure backup bucket protection deliberately; do not assume a bucket lock exists merely because the bucket exists.
@@ -39,6 +39,10 @@ In commands below, replace `<config>`, `<db-name>`, `<backup-prefix>`, and `<ver
 5. Open the Worker URL and create the first admin immediately, before the URL is public — setup is first-come and needs no token, and it closes once a password-bearing account exists. Create an admin API token for smoke automation in Settings → Users (on your own row, or on a dedicated automation admin). Store it securely, export it as `HOOKFLARE_API_TOKEN`, set `SINK_URL` and the environment's smoke URL variable, then run smoke.
 
 See [login](login.md), [API tokens](api-tokens.md), and the [root quick start](../README.md) for account and first-webhook details.
+
+**Deploy button.** The root [`wrangler.jsonc`](../wrangler.jsonc) exists only for the README's **Deploy to Cloudflare** button: it has repo-root paths and no `database_id`, so the button provisions fresh resources in the deployer's account. [`scripts/tests/config-parity.test.mjs`](../scripts/tests/config-parity.test.mjs) keeps it in parity with `apps/gateway/wrangler.jsonc`; change both together. On Workers Builds (`WORKERS_CI=1`), `scripts/deploy.mjs` switches to the root config and runs only migrate and deploy, with no restore point, smoke, or record file. It accepts only the production `--config` (so a Workers Builds deploy command such as `pnpm deploy:staging` fails instead of deploying the root config), and a failed run after migrate starts warns that migrations may have been applied. Resource-create commands pass `--update-config=false`, because Wrangler otherwise offers to add the new binding to the root `wrangler.jsonc` it finds from the repo root; root `.dev.vars.example` lists only `SECRETS_KEY`, and `package.json` → `cloudflare.bindings` holds the setup-page descriptions. Button provisioning (queue DLQ, Workflows, SQLite Durable Object) and the pnpm 12 / Node 24 toolchain on Workers Builds are **(verify on staging in drill)**.
+
+The button points at the repository root, not `apps/gateway`: a subdirectory URL is cloned alone, and the gateway needs `packages/shared` and `apps/dashboard/dist`. Cloudflare rewrites resource names and IDs only in the config it reads, which is why the root config must never carry the maintainers' `database_id`. Turnstile stays out of the root `.dev.vars.example`: its site key is a `vars` entry, and setting only the secret would make login fail closed. One button deploys one production-style instance; staging through the button is out of scope. To test a button change before merge, deploy a branch URL (`https://deploy.workers.cloudflare.com/?url=https://github.com/huongda-group/hookflare/tree/<branch>`) into a scratch account.
 
 ## Deploy and smoke
 
@@ -153,6 +157,8 @@ Neither restore path restores R2 payloads or Worker secrets. Missing payload obj
 | `GET /login` | 200 | 15 minutes |
 
 Use a dedicated HMAC canary source pointing to the sink; the invalid signature must not create an event. Notify after two consecutive failures, and record actual intervals if the monitor cannot meet the targets. `/healthz` returns `503` with `status: degraded` and `reason: jobs_stale` when the reconcile heartbeat is more than five minutes old, or when no reconcile beat exists five minutes after the first heartbeat of any job, and `reason: d1_unavailable` when the D1 probe fails. A `200` with `reason: jobs_unknown` means no heartbeat has been written yet; it is not proof that scheduled jobs have run. Health/login probes do not replace delivery smoke.
+
+Also watch these log signals in Workers Logs: `ingress.request_log_failed` (a request-log write failed; ingress responses are unaffected) and `ingress_log.purge_failed` (the retention purge failed; the table keeps growing until it recovers). See [requests](requests.md).
 
 ## Incidents
 

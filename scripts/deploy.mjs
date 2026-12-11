@@ -4,13 +4,18 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	ciFailureNote,
+	deployConfig,
 	deployPlan,
 	migrationsApplied,
 	NO_PREVIOUS_VERSION,
+	PROD_CONFIG,
 	parseBookmark,
 	parseCurrentVersion,
 	rollbackCommands,
+	WORKERS_BUILDS_CONFIG,
 	workerMissing,
+	workersCi,
 } from "./lib/deploy.mjs";
 import {
 	checkSmokeTarget,
@@ -41,15 +46,22 @@ function recordAt() {
 }
 
 const argv = process.argv.slice(2);
-const config = option(argv, "--config", "apps/gateway/wrangler.jsonc");
+const ci = workersCi(process.env);
+let config;
+try {
+	config = deployConfig(option(argv, "--config", PROD_CONFIG), ci);
+} catch (err) {
+	console.error(err instanceof Error ? err.message : String(err));
+	process.exit(1);
+}
 const skipSmoke = argv.includes("--skip-smoke");
 const { name: worker, d1Name, publicBaseUrl } = readConfig(config);
 const urlVar = smokeUrlVar(worker);
 const smoke = smokeEnv(process.env, { urlVar });
 let plan;
 try {
-	plan = deployPlan({ smoke, skipSmoke });
-	if (smoke !== null && !skipSmoke) {
+	plan = deployPlan({ smoke, skipSmoke, ci });
+	if (plan.includes("smoke")) {
 		checkSmokeTarget(smoke.url, { worker, publicBaseUrl });
 	}
 } catch (err) {
@@ -70,7 +82,13 @@ const record = {
 };
 const started = [];
 
-if (skipSmoke) {
+if (ci) {
+	console.log(
+		`deploy: Workers Builds mode (WORKERS_CI=1), config ${WORKERS_BUILDS_CONFIG}`,
+	);
+}
+
+if (skipSmoke && !ci) {
 	console.warn(
 		[
 			"",
@@ -85,6 +103,10 @@ if (skipSmoke) {
 
 function fail(step, detail) {
 	console.error(`deploy: step "${step}" failed: ${detail}`);
+	if (ci) {
+		console.error(ciFailureNote(started));
+		process.exit(1);
+	}
 	const commands =
 		record.bookmark === "unknown" || record.previousVersion === "unknown"
 			? []

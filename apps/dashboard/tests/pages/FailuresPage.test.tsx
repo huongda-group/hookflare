@@ -138,11 +138,11 @@ describe("Failures", () => {
 					"Ledger",
 				),
 			);
+			expect(
+				screen.getByRole("button", { name: "Custom" }),
+			).toBeInTheDocument();
 			expect(screen.getByLabelText("From")).toHaveValue(toLocalInput(from));
 			expect(screen.getByLabelText("To")).toHaveValue(toLocalInput(to));
-			expect(
-				screen.getByRole("button", { name: "Clear time range" }),
-			).toBeInTheDocument();
 		});
 
 		it("filters by destination and clears the selection", async () => {
@@ -177,17 +177,44 @@ describe("Failures", () => {
 			const { user, router } = renderApp("/failures");
 			await screen.findByText("dlv_1");
 			const before = Date.now();
-			await user.click(screen.getByRole("button", { name: "Last 24h" }));
+			await user.click(screen.getByRole("button", { name: "Any time" }));
+			await user.click(
+				await screen.findByRole("menuitemradio", { name: "Last 24h" }),
+			);
 			await waitFor(() => expect(calls.at(-1)?.has("from")).toBe(true));
 			const from = Number(calls.at(-1)?.get("from"));
 			expect(from).toBeGreaterThanOrEqual(before - 86_400_000);
 			expect(from).toBeLessThanOrEqual(Date.now() - 86_400_000);
 			expect(router.state.location.search).toMatchObject({ from });
-			await user.click(
-				screen.getByRole("button", { name: "Clear time range" }),
-			);
+			expect(
+				screen.getByRole("button", { name: "Last 24h" }),
+			).toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Clear filters" }));
 			await waitFor(() => expect(calls.at(-1)?.has("from")).toBe(false));
-			expect(screen.getByLabelText("From")).toHaveValue("");
+			expect(
+				screen.getByRole("button", { name: "Any time" }),
+			).toBeInTheDocument();
+		});
+
+		it("clears destination and time with Clear filters and keeps tab and unresolved", async () => {
+			const calls = capture();
+			const { user, router } = renderApp(
+				`/failures?tab=failed_final&unresolved=false&destination_id=dst_2&from=${T - 1000}&to=${T}`,
+			);
+			await screen.findByText("dlv_1");
+			await user.click(screen.getByRole("button", { name: "Clear filters" }));
+			await waitFor(() =>
+				expect(calls.at(-1)?.has("destination_id")).toBe(false),
+			);
+			const seen = calls.at(-1) as URLSearchParams;
+			expect(seen.has("from")).toBe(false);
+			expect(seen.has("to")).toBe(false);
+			expect(seen.getAll("status")).toEqual(["failed_final"]);
+			expect(seen.get("unresolved")).toBe("false");
+			expect(router.state.location.search).not.toHaveProperty("from");
+			expect(
+				screen.queryByRole("button", { name: "Clear filters" }),
+			).not.toBeInTheDocument();
 		});
 	});
 

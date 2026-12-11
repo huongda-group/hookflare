@@ -1,5 +1,5 @@
 import { asc, eq, inArray } from "drizzle-orm";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app";
 import {
 	auditLogs,
@@ -8,11 +8,16 @@ import {
 } from "../../src/core/db/schema";
 import { createLogger } from "../../src/core/log";
 import { processDelivery } from "../../src/delivery/consumer";
+import { resetRequestLogState } from "../../src/ingress/request-log";
 import { adminApp } from "../helpers/admin";
 import { type RecordingQueue, recordingQueue, testDeps } from "../helpers/deps";
 import { seedPipeline } from "../helpers/seed";
 
 describe("M3 exit criteria", () => {
+	beforeEach(() => {
+		resetRequestLogState();
+	});
+
 	it("replay preserves history and every replay is audited", async () => {
 		let status = 400;
 		const fetch = vi.fn(async () => new Response("x", { status }));

@@ -31,6 +31,12 @@ export const qk = {
 		list: (q: object) => ["events", "list", q] as const,
 		one: (id: string, projectId: string) => ["events", id, projectId] as const,
 	},
+	requests: {
+		all: ["requests"] as const,
+		list: (q: object) => ["requests", "list", q] as const,
+		one: (id: string, projectId: string) =>
+			["requests", id, projectId] as const,
+	},
 	failures: {
 		all: ["failures"] as const,
 		list: (q: object) => ["failures", "list", q] as const,

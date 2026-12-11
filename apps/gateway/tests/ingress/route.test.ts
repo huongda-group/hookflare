@@ -9,11 +9,18 @@ import {
 } from "vitest";
 import { createApp } from "../../src/app";
 import { encryptSecret } from "../../src/core/crypto";
-import { deliveries, sources, webhookEvents } from "../../src/core/db/schema";
+import {
+	deliveries,
+	ingressRequests,
+	sources,
+	webhookEvents,
+} from "../../src/core/db/schema";
 import { aad } from "../../src/core/secrets";
 import { clearSourceCache } from "../../src/core/source-cache";
 import type { Deps } from "../../src/deps";
+import { resetRequestLogState } from "../../src/ingress/request-log";
 import {
+	flushDeferred,
 	type RecordingQueue,
 	recordingQueue,
 	testDeps,
@@ -81,6 +88,7 @@ const hmacSource = {
 describe("POST /in/:sourceId", () => {
 	beforeEach(() => {
 		clearSourceCache();
+		resetRequestLogState();
 		logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
 	});
@@ -563,6 +571,10 @@ describe("previous source secret", () => {
 		return p;
 	}
 
+	beforeEach(() => {
+		resetRequestLogState();
+	});
+
 	it("accepts it during grace and logs the match", async () => {
 		const deps = testDeps({ queue: recordingQueue() });
 		const p = await seedWithPrev(deps, deps.now() + 3_600_000);
@@ -621,6 +633,7 @@ describe("ingress best-effort and lookup failures", () => {
 	let spies: MockInstance<typeof console.log>[] = [];
 	beforeEach(() => {
 		clearSourceCache();
+		resetRequestLogState();
 		spies = (["log", "warn", "error"] as const).map((m) =>
 			vi.spyOn(console, m).mockImplementation(() => {}),
 		);
@@ -692,5 +705,408 @@ describe("ingress best-effort and lookup failures", () => {
 		expect(delivery.status).toBe("pending");
 		expect(delivery.enqueuedAt).toBeNull();
 		expect(logged("ingress.mark_queued_failed")).toBe(true);
+	});
+});
+
+async function requestRows(deps: Deps, sourceId: string) {
+	await flushDeferred(deps);
+	return deps.db
+		.select()
+		.from(ingressRequests)
+		.where(eq(ingressRequests.sourceId, sourceId))
+		.all();
+}
+
+async function sha256Of(bytes: Uint8Array): Promise<string> {
+	const digest = new Uint8Array(
+		await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)),
+	);
+	return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+describe("ingress request log", () => {
+	let errorSpy: MockInstance<typeof console.error>;
+	beforeEach(() => {
+		clearSourceCache();
+		resetRequestLogState();
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+
+	const withEventId = {
+		eventIdFrom: "header" as const,
+		eventIdSelector: "x-event-id",
+	};
+	const big = (n: number) => new Uint8Array(n).fill(0x61);
+
+	it("records unavailable limiter_failed when the limiter throws", async () => {
+		const deps = testDeps({
+			env: testEnv({
+				INGRESS_LIMITER: {
+					limit: async () => {
+						throw new Error("limiter unavailable");
+					},
+				} as unknown as RateLimit,
+			}),
+		});
+		const p = await seedPipeline(deps);
+		expect((await post(deps, `/in/${p.source.id}`, "{}")).status).toBe(503);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				projectId: p.project.id,
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason: "limiter_failed",
+				eventId: null,
+			},
+		]);
+	});
+
+	it("records an aggregated rate_limited row when the limiter rejects", async () => {
+		const deps = testDeps({
+			env: testEnv({ INGRESS_LIMITER: denyAllLimiter }),
+		});
+		const p = await seedPipeline(deps);
+		expect((await post(deps, `/in/${p.source.id}`, "{}")).status).toBe(429);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				outcome: "rate_limited",
+				httpStatus: 429,
+				reason: null,
+				aggregated: true,
+				count: 1,
+				headersJson: null,
+			},
+		]);
+	});
+
+	it("records invalid_request body_read_failed when the body read fails", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps);
+		const body = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				controller.error(new Error("client disconnected"));
+			},
+		});
+		expect((await post(deps, `/in/${p.source.id}`, body)).status).toBe(400);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				outcome: "invalid_request",
+				httpStatus: 400,
+				reason: "body_read_failed",
+				aggregated: false,
+				sizeBytes: null,
+			},
+		]);
+	});
+
+	it("records payload_too_large too_large when the body is over the cap", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps, { source: { maxBodyBytes: 10 } });
+		expect(
+			(await post(deps, `/in/${p.source.id}`, "x".repeat(11))).status,
+		).toBe(413);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				outcome: "payload_too_large",
+				httpStatus: 413,
+				reason: "too_large",
+				aggregated: false,
+			},
+		]);
+	});
+
+	it("records unauthorized with the verifier reason", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps, { source: hmacSource });
+		const res = await post(deps, `/in/${p.source.id}`, "{}", {
+			"x-sig": "00".repeat(32),
+		});
+		expect(res.status).toBe(401);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				outcome: "unauthorized",
+				httpStatus: 401,
+				reason: "mismatch",
+				providerEventId: null,
+				eventId: null,
+			},
+		]);
+	});
+
+	it("records duplicate with the existing event on the pre-check", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps, { source: withEventId });
+		const first = await post(deps, `/in/${p.source.id}`, "{}", {
+			"x-event-id": "e1",
+		});
+		const { event_id } = (await first.json()) as { event_id: string };
+		const again = await post(deps, `/in/${p.source.id}`, "{}", {
+			"x-event-id": "e1",
+		});
+		expect(again.status).toBe(200);
+		const rows = await requestRows(deps, p.source.id);
+		expect(rows.filter((r) => r.outcome === "duplicate")).toMatchObject([
+			{
+				httpStatus: 200,
+				reason: null,
+				eventId: event_id,
+				providerEventId: "e1",
+				sizeBytes: 2,
+			},
+		]);
+	});
+
+	it("records duplicate when the insert fails and the event is found afterwards", async () => {
+		const base = testDeps();
+		const p = await seedPipeline(base, { source: withEventId });
+		const deps = {
+			...base,
+			db: new Proxy(base.db, {
+				get(target, prop, receiver) {
+					const value = Reflect.get(target, prop, receiver);
+					if (prop !== "batch") return value;
+					return async (...args: unknown[]) => {
+						await (value as (...a: unknown[]) => Promise<unknown>).apply(
+							target,
+							args,
+						);
+						throw new Error("Network connection lost");
+					};
+				},
+			}),
+		} as typeof base;
+		const res = await post(deps, `/in/${p.source.id}`, "{}", {
+			"x-event-id": "e-after",
+		});
+		expect(res.status).toBe(200);
+		const { event_id } = (await res.json()) as { event_id: string };
+		expect(await requestRows(base, p.source.id)).toMatchObject([
+			{
+				outcome: "duplicate",
+				httpStatus: 200,
+				eventId: event_id,
+				providerEventId: "e-after",
+				sizeBytes: 2,
+			},
+		]);
+	});
+
+	it("records unavailable lookup_failed when the duplicate lookup throws", async () => {
+		const base = testDeps();
+		const p = await seedPipeline(base, { source: withEventId });
+		const deps = faultyDeps(base, {
+			d1: [{ match: /^select .*"provider_event_id" = \?/ }],
+		});
+		const res = await post(deps, `/in/${p.source.id}`, "{}", {
+			"x-event-id": "e-lookup",
+		});
+		expect(res.status).toBe(503);
+		expect(await requestRows(base, p.source.id)).toMatchObject([
+			{
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason: "lookup_failed",
+				sizeBytes: 2,
+				payloadSha256: null,
+			},
+		]);
+	});
+
+	it("records unavailable r2_put_failed with the size and hash", async () => {
+		const deps = faultyDeps(testDeps(), { r2: [{ match: /^put / }] });
+		const p = await seedPipeline(deps);
+		const body = big(100_000);
+		expect((await post(deps, `/in/${p.source.id}`, body)).status).toBe(503);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason: "r2_put_failed",
+				eventId: null,
+				sizeBytes: 100_000,
+				payloadSha256: await sha256Of(body),
+			},
+		]);
+	});
+
+	it("records unavailable store_failed when the D1 write fails", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps);
+		const res = await post(
+			{ ...deps, db: withFailingBatch(deps.db) },
+			`/in/${p.source.id}`,
+			"{}",
+		);
+		expect(res.status).toBe(503);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason: "store_failed",
+				eventId: null,
+				sizeBytes: 2,
+				payloadSha256: await sha256Of(new TextEncoder().encode("{}")),
+			},
+		]);
+	});
+
+	it("records accepted with the new event, provider id, size, and hash", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps, { source: withEventId });
+		const body = new TextEncoder().encode('{"a":1}');
+		const res = await post(deps, `/in/${p.source.id}`, body, {
+			"content-type": "application/json",
+			"x-event-id": "e-ok",
+		});
+		expect(res.status).toBe(202);
+		const { event_id } = (await res.json()) as { event_id: string };
+		const [event] = await eventsOf(deps, p.source.id);
+		const rows = await requestRows(deps, p.source.id);
+		expect(rows).toMatchObject([
+			{
+				projectId: p.project.id,
+				outcome: "accepted",
+				httpStatus: 202,
+				reason: null,
+				eventId: event_id,
+				providerEventId: "e-ok",
+				contentType: "application/json",
+				sizeBytes: body.byteLength,
+				payloadSha256: await sha256Of(body),
+				aggregated: false,
+				count: 1,
+			},
+		]);
+		expect(rows[0].receivedAt).toBeLessThanOrEqual(event.receivedAt);
+		expect(rows[0].id).toMatch(/^req_/);
+	});
+
+	it("records accepted for a paused destination", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps, { destination: { status: "paused" } });
+		const res = await post(deps, `/in/${p.source.id}`, "{}");
+		expect(res.status).toBe(202);
+		const { event_id } = (await res.json()) as { event_id: string };
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{ outcome: "accepted", httpStatus: 202, eventId: event_id },
+		]);
+	});
+
+	it("records unavailable enqueue_failed with the stored event", async () => {
+		const deps = testDeps({ queue: recordingQueue({ fail: true }) });
+		const p = await seedPipeline(deps);
+		expect((await post(deps, `/in/${p.source.id}`, "{}")).status).toBe(503);
+		const [event] = await eventsOf(deps, p.source.id);
+		expect(await requestRows(deps, p.source.id)).toMatchObject([
+			{
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason: "enqueue_failed",
+				eventId: event.id,
+				sizeBytes: 2,
+				payloadSha256: await sha256Of(new TextEncoder().encode("{}")),
+			},
+		]);
+	});
+
+	it("does not log unknown, disabled, or malformed sources", async () => {
+		const deps = testDeps();
+		const unknown = "src_01JAAAAAAAAAAAAAAAAAAAAAAA";
+		expect((await post(deps, "/in/not-an-id", "{}")).status).toBe(404);
+		expect((await post(deps, `/in/${unknown}`, "{}")).status).toBe(404);
+		const disabled = await seedPipeline(deps, {
+			source: { status: "disabled" },
+		});
+		expect((await post(deps, `/in/${disabled.source.id}`, "{}")).status).toBe(
+			404,
+		);
+		const brokenLookup = await seedPipeline(deps);
+		const broken: Deps = {
+			...deps,
+			db: new Proxy(deps.db, {
+				get(target, prop, receiver) {
+					if (prop === "select" || prop === "query")
+						throw new Error("D1_ERROR: simulated outage");
+					return Reflect.get(target, prop, receiver);
+				},
+			}),
+		};
+		expect(
+			(await post(broken, `/in/${brokenLookup.source.id}`, "{}")).status,
+		).toBe(503);
+		for (const id of [
+			"not-an-id",
+			unknown,
+			disabled.source.id,
+			brokenLookup.source.id,
+		]) {
+			expect(await requestRows(deps, id)).toEqual([]);
+		}
+	});
+
+	it("stores redacted headers and never the body", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps, { source: hmacSource });
+		const marker = "body-marker-never-logged";
+		const body = new TextEncoder().encode(JSON.stringify({ marker }));
+		const headers = {
+			"content-type": "application/json",
+			authorization: "Bearer leak",
+			"x-trace": "keep-me",
+		};
+		const ok = await post(deps, `/in/${p.source.id}`, body, {
+			...headers,
+			"x-sig": await hmacHex(body),
+		});
+		expect(ok.status).toBe(202);
+		const bad = await post(deps, `/in/${p.source.id}`, body, {
+			...headers,
+			"x-sig": "00".repeat(32),
+		});
+		expect(bad.status).toBe(401);
+		const rows = await requestRows(deps, p.source.id);
+		expect(rows.map((r) => r.outcome).sort()).toEqual([
+			"accepted",
+			"unauthorized",
+		]);
+		for (const row of rows) {
+			expect(row.headersJson).toMatchObject({
+				"x-sig": "[REDACTED]",
+				authorization: "[REDACTED]",
+				"x-trace": "keep-me",
+			});
+			expect(JSON.stringify(row)).not.toContain(marker);
+			expect(JSON.stringify(row)).not.toContain("Bearer leak");
+		}
+	});
+
+	it("ingress response is unchanged when the log insert fails", async () => {
+		const base = testDeps();
+		const p = await seedPipeline(base, { source: hmacSource });
+		const deps = faultyDeps(base, {
+			d1: [{ match: /insert into "ingress_requests"/ }],
+		});
+		const body = new TextEncoder().encode("{}");
+		const ok = await post(deps, `/in/${p.source.id}`, body, {
+			"x-sig": await hmacHex(body),
+		});
+		expect(ok.status).toBe(202);
+		const { event_id } = (await ok.json()) as { event_id: string };
+		expect(event_id).toMatch(/^evt_/);
+		const bad = await post(deps, `/in/${p.source.id}`, body, {
+			"x-sig": "00".repeat(32),
+		});
+		expect(bad.status).toBe(401);
+		expect(await bad.json()).toEqual({ error: "unauthorized" });
+		expect(await requestRows(base, p.source.id)).toEqual([]);
+		const failures = errorSpy.mock.calls
+			.map((c) => JSON.parse(c[0] as string))
+			.filter((l) => l.msg === "ingress.request_log_failed");
+		expect(failures.map((l) => l.outcome).sort()).toEqual([
+			"accepted",
+			"unauthorized",
+		]);
 	});
 });

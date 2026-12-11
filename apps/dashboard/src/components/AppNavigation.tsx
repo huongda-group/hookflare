@@ -5,6 +5,7 @@ import {
 	Archive,
 	Bell,
 	FolderKanban,
+	Inbox,
 	LayoutDashboard,
 	ScrollText,
 	Settings,
@@ -18,6 +19,7 @@ import { isProjectCollection, useActiveProject } from "@/lib/project-selection";
 type NavPath =
 	| "/"
 	| "/events"
+	| "/requests"
 	| "/failures"
 	| "/alerts"
 	| "/projects"
@@ -48,6 +50,7 @@ const GROUPS: NavGroupSpec[] = [
 		items: [
 			{ to: "/", label: "Overview", Icon: LayoutDashboard },
 			{ to: "/events", label: "Events", Icon: Activity },
+			{ to: "/requests", label: "Requests", Icon: Inbox },
 			{ to: "/failures", label: "Failures", Icon: TriangleAlert },
 			{ to: "/alerts", label: "Alerts", Icon: Bell },
 		],

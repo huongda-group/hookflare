@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { DeliveryTimeline } from "@/components/DeliveryTimeline";
 import {
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import { Can, useCan } from "@/lib/permissions";
+import { useSettings } from "@/lib/queries/endpoints";
 import { useEvent } from "@/lib/queries/events";
 
 export function EventDetailPage({
@@ -34,6 +36,7 @@ export function EventDetailPage({
 	>(null);
 	const payloadMissing = missingPayloadEventId === eventId;
 	const canReadPayload = useCan("payload.read");
+	const retentionDays = useSettings().data?.storage.ingress_log_retention_days;
 	if (event.error instanceof ApiError && event.error.status === 404)
 		return <p>Event {eventId} was not found.</p>;
 	if (!event.data && event.isError)
@@ -94,6 +97,18 @@ export function EventDetailPage({
 							<SourceName id={e.source_id} projectId={e.project_id} />
 						)}
 					</div>
+					{e.request_count > 1 && (
+						<Link
+							to="/requests"
+							search={{ project_id: e.project_id, event_id: e.id }}
+							className="text-xs underline"
+						>
+							Received {e.request_count} times{" "}
+							{retentionDays === undefined
+								? "recently"
+								: `in the last ${retentionDays} days`}
+						</Link>
+					)}
 				</div>
 				{deliveries[0] && <StatusBadge status={deliveries[0].status} />}
 				<Button variant="outline" onClick={() => void event.refetch()}>

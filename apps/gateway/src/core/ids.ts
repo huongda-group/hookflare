@@ -14,6 +14,7 @@ export const ID_PREFIXES = [
 	"bkp",
 	"tok",
 	"ssp",
+	"req",
 ] as const;
 
 export type IdPrefix = (typeof ID_PREFIXES)[number];

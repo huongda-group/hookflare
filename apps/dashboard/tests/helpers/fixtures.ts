@@ -5,6 +5,7 @@ import type {
 	Destination,
 	EventSummary,
 	Failure,
+	IngressRequest,
 	Project,
 	Source,
 	WebhookEvent,
@@ -99,6 +100,7 @@ export const webhookEvent = (o: Partial<WebhookEvent> = {}): WebhookEvent => ({
 	content_type: "application/json",
 	size_bytes: 17,
 	payload_sha256: "0".repeat(64),
+	request_count: 1,
 	deliveries: [delivery()],
 	...o,
 });
@@ -145,5 +147,26 @@ export const alert = (o: Partial<Alert> = {}): Alert => ({
 	last_notified_at: T - 3_600_000,
 	resolved_at: null,
 	details: { consecutive_failures: 5 },
+	...o,
+});
+export const ingressRequest = (
+	o: Partial<IngressRequest> = {},
+): IngressRequest => ({
+	id: "req_1",
+	project_id: "prj_1",
+	source_id: "src_1",
+	received_at: T,
+	outcome: "accepted",
+	http_status: 202,
+	reason: null,
+	event_id: "evt_1",
+	provider_event_id: "pi_123",
+	content_type: "application/json",
+	size_bytes: 17,
+	count: 1,
+	aggregated: false,
+	headers: { "content-type": "application/json" },
+	headers_truncated: false,
+	payload_sha256: "a".repeat(64),
 	...o,
 });

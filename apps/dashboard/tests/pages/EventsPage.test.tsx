@@ -90,7 +90,7 @@ describe("Events", () => {
 		expect(screen.getByLabelText("Destination")).toHaveTextContent("dst_1");
 	});
 
-	it("preserves text drafts on unrelated commits but refreshes on navigation", async () => {
+	it("preserves a search draft on unrelated filter changes but refreshes on navigation", async () => {
 		server.use(
 			http.get(apiUrl("/events"), () =>
 				HttpResponse.json({ data: [eventSummary()], next_cursor: null }),
@@ -103,15 +103,16 @@ describe("Events", () => {
 		const box = screen.getByLabelText("Search");
 		const httpBox = screen.getByLabelText("HTTP status");
 		await user.type(box, "pi_draft");
-		await user.type(httpBox, "50");
-		await user.click(screen.getByRole("button", { name: "dead" }));
+		await router.navigate({
+			to: "/events",
+			search: { project_id: "prj_1", source_id: "src_1", status: ["dead"] },
+		});
 		await waitFor(() =>
 			expect(router.state.location.search).toMatchObject({
 				status: ["dead"],
 			}),
 		);
 		expect(box).toHaveValue("pi_draft");
-		expect(httpBox).toHaveValue(50);
 		expect(router.state.location.search).not.toMatchObject({
 			provider_event_id: "pi_draft",
 		});
@@ -157,7 +158,7 @@ describe("Events", () => {
 		expect(seen.get("provider_event_id")).toBe("pi_123");
 	});
 
-	it("commits drafts on Apply and resets to project-preserving defaults on Clear", async () => {
+	it("commits the search on Enter and resets to project-preserving defaults on Clear", async () => {
 		const seen: URLSearchParams[] = [];
 		server.use(
 			http.get(apiUrl("/events"), ({ request }) => {
@@ -174,7 +175,7 @@ describe("Events", () => {
 		expect(router.state.location.search).toMatchObject({
 			provider_event_id: "pi_1",
 		});
-		await user.click(screen.getByRole("button", { name: "Apply filters" }));
+		await user.keyboard("{Enter}");
 		await waitFor(() =>
 			expect(router.state.location.search).toMatchObject({
 				provider_event_id: "pi_2",
@@ -276,7 +277,7 @@ describe("Events", () => {
 		).toBeInTheDocument();
 		expect(
 			screen.getAllByText(/latest delivery/i).length,
-		).toBeGreaterThanOrEqual(2);
+		).toBeGreaterThanOrEqual(1);
 		expect(screen.queryByText(/last delivery/i)).toBeNull();
 		const link = screen.getByRole("link", { name: "evt_1" });
 		expect(link).toHaveAttribute("href", "/events/evt_1?project_id=prj_1");

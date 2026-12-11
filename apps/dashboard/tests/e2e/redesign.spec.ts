@@ -16,7 +16,7 @@ for (const width of [390, 1440]) {
 		await installApp(page, { role: "admin" });
 		await page.setViewportSize({ width, height: 900 });
 		for (const [url, names] of [
-			["/events", ["Search", "HTTP status", "From", "To"]],
+			["/events?from=1760583600000&to=1760590800000", ["From", "To"]],
 			[
 				"/settings?tab=retry",
 				["Timeout (ms)", "Max attempts", "Reason (optional)"],

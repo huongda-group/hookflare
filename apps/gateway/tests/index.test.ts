@@ -1,13 +1,36 @@
+import { createExecutionContext } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliveries, settings } from "../src/core/db/schema";
 import { HEARTBEAT_KEY, readHeartbeat } from "../src/core/heartbeat";
+import * as depsModule from "../src/deps";
 import worker from "../src/index";
 import { ROLLUP_CRON } from "../src/jobs/scheduled";
 import { testDeps } from "./helpers/deps";
 import { testEnv } from "./helpers/env";
 import { fakeBatch, fakeMessage } from "./helpers/queue";
 import { seedDelivery, seedPipeline } from "./helpers/seed";
+
+vi.mock("../src/deps", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../src/deps")>();
+	return { ...actual, createDeps: vi.fn(actual.createDeps) };
+});
+
+const UNWRAPPED_ENTRY = "../src/index.ts?unwrapped";
+
+async function unwrappedWorker() {
+	const module = (await import(
+		UNWRAPPED_ENTRY
+	)) as typeof import("../src/index");
+	return module.default;
+}
+
+function fakeCtx() {
+	return {
+		waitUntil: vi.fn(),
+		passThroughOnException: vi.fn(),
+	} as unknown as ExecutionContext;
+}
 
 describe("worker entry", () => {
 	afterEach(() => {
@@ -24,7 +47,11 @@ describe("worker entry", () => {
 				status: "retrying",
 			});
 			const msg = fakeMessage({ deliveryId });
-			await worker.queue?.(fakeBatch(queue, [msg]), testEnv());
+			await worker.queue?.(
+				fakeBatch(queue, [msg]),
+				testEnv(),
+				createExecutionContext(),
+			);
 			const [d] = await deps.db
 				.select()
 				.from(deliveries)
@@ -46,6 +73,7 @@ describe("worker entry", () => {
 		await worker.queue?.(
 			fakeBatch("hookflare-deliveries-staging", [msg]),
 			testEnv(),
+			createExecutionContext(),
 		);
 		const [d] = await deps.db
 			.select()
@@ -63,10 +91,36 @@ describe("worker entry", () => {
 		await worker.scheduled?.(
 			{ cron: ROLLUP_CRON, scheduledTime: before, noRetry() {} },
 			testEnv(),
+			createExecutionContext(),
 		);
 		const jobs = await readHeartbeat(deps.db);
 		expect(jobs?.rollup_at).toBeGreaterThanOrEqual(before);
 		expect(jobs?.reconcile_at).toBeUndefined();
 		await deps.db.delete(settings).where(eq(settings.key, HEARTBEAT_KEY));
+	});
+
+	it("forwards the execution context to createDeps for queue batches", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const ctx = fakeCtx();
+		const env = testEnv();
+		await (await unwrappedWorker()).queue?.(
+			fakeBatch("hookflare-deliveries-staging", []),
+			env,
+			ctx,
+		);
+		expect(vi.mocked(depsModule.createDeps).mock.lastCall?.[1]).toBe(ctx);
+	});
+
+	it("forwards the execution context to createDeps for scheduled runs", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const ctx = fakeCtx();
+		const env = testEnv();
+		await (await unwrappedWorker()).scheduled?.(
+			{ cron: ROLLUP_CRON, scheduledTime: Date.now(), noRetry() {} },
+			env,
+			ctx,
+		);
+		expect(vi.mocked(depsModule.createDeps).mock.lastCall?.[1]).toBe(ctx);
 	});
 });

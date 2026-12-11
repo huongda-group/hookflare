@@ -14,6 +14,10 @@ describe("ids", () => {
 		}
 	});
 
+	it("accepts the req prefix", () => {
+		expect(isId(newId("req"), "req")).toBe(true);
+	});
+
 	it("rejects a mismatched prefix", () => {
 		const id = newId("evt");
 		expect(isId(id, "dlv")).toBe(false);

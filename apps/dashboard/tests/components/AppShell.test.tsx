@@ -25,6 +25,7 @@ describe("AppShell", () => {
 			"Projects",
 			"Endpoints",
 			"Events",
+			"Requests",
 			"Failures",
 			"Audit",
 			"Settings",
@@ -62,6 +63,12 @@ describe("AppShell", () => {
 		expect(
 			screen.queryByRole("link", { name: "Audit" }),
 		).not.toBeInTheDocument();
+	});
+
+	it("shows Requests to viewers", async () => {
+		renderApp("/", { role: "viewer" });
+		await screen.findByText("viewer@example.com");
+		expect(screen.getByRole("link", { name: "Requests" })).toBeInTheDocument();
 	});
 
 	it("refetches /me after a 403 from any call", async () => {

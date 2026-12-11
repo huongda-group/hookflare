@@ -593,4 +593,31 @@ describe("Settings › Storage", () => {
 		).toBeInTheDocument();
 		expect(patches).toBe(1);
 	});
+	it("saves the request log retention and rejects values above 90", async () => {
+		const bodies: unknown[] = [];
+		useSummary();
+		server.use(
+			http.patch(apiUrl("/settings"), async ({ request }) => {
+				bodies.push(await request.json());
+				return HttpResponse.json({});
+			}),
+		);
+		const user = userEvent.setup();
+		renderApp("/settings?tab=storage");
+		const field = await screen.findByLabelText("Request log retention (days)");
+		await user.clear(field);
+		await user.type(field, "91");
+		await user.click(screen.getByRole("button", { name: "Save storage" }));
+		expect(await screen.findByText(/90/)).toBeInTheDocument();
+		expect(bodies).toEqual([]);
+		await user.clear(field);
+		await user.type(field, "7");
+		await user.click(screen.getByRole("button", { name: "Save storage" }));
+		expect(
+			await screen.findByText("Saved. Applies to the next archive run."),
+		).toBeInTheDocument();
+		expect(bodies).toMatchObject([
+			{ storage: { ingress_log_retention_days: 7 } },
+		]);
+	});
 });
