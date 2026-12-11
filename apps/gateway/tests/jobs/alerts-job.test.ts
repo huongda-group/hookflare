@@ -536,6 +536,25 @@ describe("runAlerts", () => {
 		});
 	});
 
+	it("logs alerts.write_failed and opens nothing when the dead batch fails", async () => {
+		const { deps, advance } = clockDeps(T + 500 * 86_400_000);
+		await runAlerts(deps, logger);
+		const p = await seedPipeline(deps);
+		await seedDelivery(deps, p, {
+			status: "dead",
+			delivery: { completedAt: T + 500 * 86_400_000 + 1_000 },
+		});
+		advance(60_000);
+		const spy = spyLogger();
+		const broken = faultyDeps(deps, {
+			d1: [{ match: /coalesce\(json_extract/ }],
+		});
+		const result = await runAlerts(broken, spy.logger);
+		expect(spy.errors).toContain("alerts.write_failed");
+		expect(result.opened).toBe(0);
+		expect(await incidents(deps, p.destination.id)).toEqual([]);
+	});
+
 	it("never moves the dead cursor backwards (overlapping runs)", async () => {
 		const { deps } = clockDeps(T);
 		await deps.db.insert(settings).values({

@@ -25,6 +25,7 @@ describe("baseline migration", () => {
 			"0000_baseline.sql",
 			"0001_foamy_ezekiel.sql",
 			"0002_long_mephisto.sql",
+			"0003_thin_elektra.sql",
 		]);
 	});
 
@@ -165,10 +166,15 @@ describe("baseline migration", () => {
 		);
 	});
 
-	it("creates backups with status and started_at indexes", async () => {
-		expect(await indexNames("backups")).toEqual(
-			expect.arrayContaining(["backups_status_idx", "backups_started_at_idx"]),
+	it("creates backups with status+finished_at and started_at indexes", async () => {
+		const names = await indexNames("backups");
+		expect(names).toEqual(
+			expect.arrayContaining([
+				"backups_status_finished_idx",
+				"backups_started_at_idx",
+			]),
 		);
+		expect(names).not.toContain("backups_status_idx");
 	});
 });
 
