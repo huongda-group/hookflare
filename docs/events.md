@@ -24,6 +24,8 @@ Show payload is an explicit `payload.read`-gated request. JSON payloads render a
 
 Archived data is browsed/downloaded separately; the hot Events search does not search archives. Payload transformation and realtime streaming are outside current scope.
 
+The filter toolbar applies every control on its own instead of collecting changes behind one Apply button, and keeps each active filter visible on its control. A single "Filters (n)" popover was rejected: it costs a click per change and hides active filters on a page used for frequent debugging. The custom From/To inputs render inline after the toolbar because a dropdown menu's typeahead swallows typing. `/failures` keeps its own time-range filter. Saved filters are not planned.
+
 ## Source and verification entry points
 
 The files below define this behavior and its tests.

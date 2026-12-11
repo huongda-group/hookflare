@@ -36,7 +36,9 @@ Monitor → Requests (`/requests`) is scoped to the active project. Filters are 
 
 ## Ideas, boundaries, and open work
 
-Request bodies of rejected requests, `404` requests, header search, alerts on reject spikes, and realtime streaming are not part of the log. Moving the log into a queue with batched inserts is only worth revisiting at much higher traffic.
+Request bodies of rejected requests, `404` requests, header search, alerts on reject spikes, and realtime streaming are not part of the log. Rows are never archived to R2, and outbound delivery requests are not logged here because [delivery](delivery.md) attempts already record them.
+
+The log is a D1 table written once per request in the background. Workers Analytics Engine was rejected: the dashboard would need a Cloudflare API token to query it, its retention is fixed, its blobs are too small for redacted headers, and sampling hides individual requests. A separate log queue with batched consumer inserts was rejected for now: it needs a new binding, delays visibility, and still costs one `QUEUE.send` per request; it is only worth revisiting at much higher traffic.
 
 ## Source and verification entry points
 
