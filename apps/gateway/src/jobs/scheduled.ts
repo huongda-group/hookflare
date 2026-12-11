@@ -21,28 +21,29 @@ const DAY_MS = 86_400_000;
 async function beatSafe(
 	deps: Deps,
 	logger: Logger,
-	job: JobName,
+	jobs: JobName | readonly JobName[],
 ): Promise<void> {
 	try {
-		await beat(deps.db, job, deps.now());
+		await beat(deps.db, jobs, deps.now());
 	} catch (err) {
-		logger.error("heartbeat.failed", { job, error: String(err) });
+		logger.error("heartbeat.failed", { jobs, error: String(err) });
 	}
 }
 
 export async function runScheduled(cron: string, deps: Deps): Promise<void> {
 	const logger = createLogger(deps.env, { cron });
 	if (cron === RECONCILE_CRON) {
+		const succeeded: JobName[] = [];
 		try {
 			logger.info("reconcile.run", await reconcile(deps));
-			await beatSafe(deps, logger, "reconcile");
+			succeeded.push("reconcile");
 		} catch (err) {
 			logger.error("reconcile.failed", { error: String(err) });
 		}
 		try {
 			const r = await runAlerts(deps, logger);
 			logger.info("alerts.run", r);
-			await beatSafe(deps, logger, "alerts");
+			succeeded.push("alerts");
 		} catch (err) {
 			logger.error("alerts.failed", { error: String(err) });
 		}
@@ -60,6 +61,7 @@ export async function runScheduled(cron: string, deps: Deps): Promise<void> {
 		} catch (err) {
 			logger.error("ingress_log.purge_failed", { error: String(err) });
 		}
+		await beatSafe(deps, logger, succeeded);
 		return;
 	}
 	if (cron === ROLLUP_CRON) {
