@@ -1,13 +1,24 @@
-import { DELIVERY_STATUS_VALUES } from "@hookflare/shared";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { FormField } from "@/components/FormField";
+import { EventTimeFilter } from "@/components/EventTimeFilter";
 import { ResourcePicker } from "@/components/ResourcePicker";
-import { TimeRangeFilter } from "@/components/TimeRangeFilter";
+import { StatusFilter } from "@/components/StatusFilter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import type { EventsSearch } from "@/pages/EventsPage";
+
+const CLEARED: Partial<EventsSearch> = {
+	source_id: undefined,
+	destination_id: undefined,
+	status: undefined,
+	http_status: undefined,
+	provider_event_id: undefined,
+	from: undefined,
+	to: undefined,
+};
+
+const hasAnyFilter = (v: EventsSearch) =>
+	Object.keys(CLEARED).some((k) => v[k as keyof EventsSearch] !== undefined);
 
 export function EventFilters({
 	value,
@@ -17,32 +28,26 @@ export function EventFilters({
 	onApply: (patch: Partial<EventsSearch>) => void;
 }) {
 	const navigate = useNavigate();
-	const [provider, setProvider] = useState(value.provider_event_id ?? "");
-	const [httpText, setHttpText] = useState(value.http_status?.toString() ?? "");
-	const [from, setFrom] = useState<number | undefined>(value.from);
-	const [to, setTo] = useState<number | undefined>(value.to);
+	const appliedProvider = value.provider_event_id ?? "";
+	const appliedHttp = value.http_status?.toString() ?? "";
+	const [provider, setProvider] = useState(appliedProvider);
+	const [httpText, setHttpText] = useState(appliedHttp);
 	const [hint, setHint] = useState<string | null>(null);
 	const [httpError, setHttpError] = useState<string | null>(null);
 
 	useEffect(() => {
-		setProvider(value.provider_event_id ?? "");
-	}, [value.provider_event_id]);
+		setProvider(appliedProvider);
+	}, [appliedProvider]);
 	useEffect(() => {
-		setHttpText(value.http_status?.toString() ?? "");
+		setHttpText(appliedHttp);
 		setHttpError(null);
-	}, [value.http_status]);
-	useEffect(() => {
-		setFrom(value.from);
-	}, [value.from]);
-	useEffect(() => {
-		setTo(value.to);
-	}, [value.to]);
+	}, [appliedHttp]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: clear the hint whenever the selected source changes
 	useEffect(() => {
 		setHint(null);
 	}, [value.source_id]);
 
-	const commit = () => {
+	const commitSearch = () => {
 		const v = provider.trim();
 		setHint(null);
 		if (v.startsWith("evt_")) {
@@ -59,15 +64,28 @@ export function EventFilters({
 			);
 			return;
 		}
+		onApply({ provider_event_id: v || undefined });
+	};
+
+	const blurSearch = () => {
+		const v = provider.trim();
+		if (v === appliedProvider || v.startsWith("evt_")) return;
+		commitSearch();
+	};
+
+	const clearAll = () => {
+		setProvider("");
+		setHttpText("");
+		setHint(null);
+		setHttpError(null);
+		onApply(CLEARED);
+	};
+
+	const commitHttp = () => {
 		const raw = httpText.trim();
 		if (!raw) {
 			setHttpError(null);
-			onApply({
-				provider_event_id: v || undefined,
-				http_status: undefined,
-				from,
-				to,
-			});
+			onApply({ http_status: undefined });
 			return;
 		}
 		const n = Number(raw);
@@ -76,52 +94,21 @@ export function EventFilters({
 			return;
 		}
 		setHttpError(null);
-		onApply({
-			provider_event_id: v || undefined,
-			http_status: n,
-			from,
-			to,
-		});
-	};
-
-	const clear = () => {
-		setProvider("");
-		setHttpText("");
-		setFrom(undefined);
-		setTo(undefined);
-		setHint(null);
-		setHttpError(null);
-		onApply({
-			source_id: undefined,
-			destination_id: undefined,
-			status: undefined,
-			http_status: undefined,
-			provider_event_id: undefined,
-			from: undefined,
-			to: undefined,
-		});
-	};
-
-	const toggleStatus = (s: (typeof DELIVERY_STATUS_VALUES)[number]) => {
-		const cur = new Set(value.status ?? []);
-		if (cur.has(s)) cur.delete(s);
-		else cur.add(s);
-		onApply({ status: cur.size ? [...cur] : undefined });
+		onApply({ http_status: n });
 	};
 
 	return (
-		<div className="space-y-3">
-			<div className="flex flex-wrap items-end gap-3">
-				<FormField className="min-w-52 flex-1" htmlFor="f-q" label="Search">
-					<Input
-						id="f-q"
-						placeholder="evt_… or provider event ID"
-						value={provider}
-						onChange={(e) => setProvider(e.target.value)}
-						onKeyDown={(e) => e.key === "Enter" && commit()}
-						aria-describedby="events-search-help"
-					/>
-				</FormField>
+		<div className="space-y-2">
+			<div className="flex flex-wrap items-center gap-2">
+				<Input
+					aria-label="Search"
+					className="min-w-52 flex-1"
+					placeholder="evt_… or provider event ID"
+					value={provider}
+					onChange={(e) => setProvider(e.target.value)}
+					onKeyDown={(e) => e.key === "Enter" && commitSearch()}
+					onBlur={blurSearch}
+				/>
 				<ResourcePicker
 					kind="source"
 					projectId={value.project_id}
@@ -142,50 +129,28 @@ export function EventFilters({
 					label="Destination"
 					allowAll
 				/>
-			</div>
-			<p id="events-search-help" className="text-xs text-muted-foreground">
-				Event IDs starting with evt_ open directly. Provider event ID search is
-				an exact match and needs a source selected first.
-			</p>
-			<fieldset className="flex flex-wrap gap-2" aria-label="Status">
-				{DELIVERY_STATUS_VALUES.map((s) => (
-					<button
-						key={s}
-						type="button"
-						aria-pressed={value.status?.includes(s) ?? false}
-						className={cn(
-							"rounded border px-2 py-0.5 text-xs",
-							value.status?.includes(s)
-								? "border-action bg-selected text-selected-foreground"
-								: "border-border text-muted-foreground",
-						)}
-						onClick={() => toggleStatus(s)}
-					>
-						{s.replace("_", " ")}
-					</button>
-				))}
-			</fieldset>
-			<div className="flex flex-wrap items-end gap-3">
-				<FormField htmlFor="f-http" label="HTTP status">
-					<Input
-						id="f-http"
-						type="number"
-						className="w-28"
-						value={httpText}
-						onChange={(e) => setHttpText(e.target.value)}
-						onKeyDown={(e) => e.key === "Enter" && commit()}
-						aria-invalid={httpError ? true : undefined}
-						aria-describedby={httpError ? "f-http-error" : undefined}
-					/>
-				</FormField>
-				<TimeRangeFilter
-					from={from}
-					to={to}
-					onChange={(r) => {
-						setFrom(r.from);
-						setTo(r.to);
-					}}
+				<StatusFilter
+					value={value.status}
+					onChange={(status) => onApply({ status })}
 				/>
+				<EventTimeFilter from={value.from} to={value.to} onChange={onApply} />
+				<Input
+					aria-label="HTTP status"
+					type="number"
+					className="w-24"
+					placeholder="HTTP"
+					value={httpText}
+					onChange={(e) => setHttpText(e.target.value)}
+					onKeyDown={(e) => e.key === "Enter" && commitHttp()}
+					onBlur={() => httpText.trim() !== appliedHttp && commitHttp()}
+					aria-invalid={httpError ? true : undefined}
+					aria-describedby={httpError ? "f-http-error" : undefined}
+				/>
+				{hasAnyFilter(value) && (
+					<Button type="button" variant="ghost" onClick={clearAll}>
+						Clear filters
+					</Button>
+				)}
 			</div>
 			{httpError && (
 				<p id="f-http-error" role="alert" className="text-sm text-failure">
@@ -193,14 +158,6 @@ export function EventFilters({
 				</p>
 			)}
 			{hint && <p className="text-sm text-warning">{hint}</p>}
-			<div className="flex flex-wrap gap-2">
-				<Button type="button" onClick={commit}>
-					Apply filters
-				</Button>
-				<Button type="button" variant="outline" onClick={clear}>
-					Clear filters
-				</Button>
-			</div>
 		</div>
 	);
 }

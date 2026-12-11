@@ -1,3 +1,4 @@
+import { ChevronDownIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FormField } from "@/components/FormField";
 import { Button } from "@/components/ui/button";
@@ -192,6 +193,7 @@ export function ResourcePicker({
 				>
 					{triggerText}
 				</span>
+				<ChevronDownIcon className="size-4 shrink-0 opacity-50" />
 			</button>
 
 			{open && (

@@ -55,11 +55,6 @@ export function EventsPage({
 		<div className="space-y-4">
 			<h1 className="text-xl font-semibold">Events</h1>
 			<EventFilters value={filters} onApply={(patch) => setSearch(patch)} />
-			<p className="text-xs text-muted-foreground">
-				Status and delivery columns describe the latest delivery for each event.
-				A status filter matches delivery history, which can differ from the
-				latest summary.
-			</p>
 			<CursorTable<EventSummary>
 				query={query}
 				rowKey={(e) => e.id}
