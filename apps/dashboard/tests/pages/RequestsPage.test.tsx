@@ -148,7 +148,10 @@ describe("Requests", () => {
 			}),
 		);
 		const { user, router } = renderApp("/requests?project_id=prj_1");
-		await user.click(await screen.findByRole("button", { name: "Last 24h" }));
+		await user.click(await screen.findByRole("button", { name: "Any time" }));
+		await user.click(
+			await screen.findByRole("menuitemradio", { name: "Last 24h" }),
+		);
 		await waitFor(() =>
 			expect(router.state.location.search.from).toBeTypeOf("number"),
 		);

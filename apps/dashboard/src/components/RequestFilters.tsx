@@ -1,9 +1,9 @@
 import { INGRESS_OUTCOMES, type IngressOutcome } from "@hookflare/shared";
 import { useEffect, useState } from "react";
+import { EventTimeFilter } from "@/components/EventTimeFilter";
 import { FormField } from "@/components/FormField";
 import { outcomeLabel } from "@/components/OutcomeBadge";
 import { ResourcePicker } from "@/components/ResourcePicker";
-import { TimeRangeFilter } from "@/components/TimeRangeFilter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { RequestsSearch } from "@/lib/queries/requests";
@@ -89,11 +89,13 @@ export function RequestFilters({
 					</button>
 				))}
 			</fieldset>
-			<TimeRangeFilter
-				from={value.from}
-				to={value.to}
-				onChange={(r) => onApply(r)}
-			/>
+			<div className="flex flex-wrap items-end gap-2">
+				<EventTimeFilter
+					from={value.from}
+					to={value.to}
+					onChange={(r) => onApply(r)}
+				/>
+			</div>
 		</div>
 	);
 }
