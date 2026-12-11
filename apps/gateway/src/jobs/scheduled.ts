@@ -1,5 +1,6 @@
 import { startArchiveRun } from "../core/archive-run";
 import { isBackupRunning, startBackupRun } from "../core/backup-run";
+import { purgeExpiredIngressRequests } from "../core/db/ingress-requests";
 import { purgeExpiredSessions } from "../core/db/sessions";
 import { beat, type JobName } from "../core/heartbeat";
 import { createLogger, type Logger } from "../core/log";
@@ -14,6 +15,8 @@ export const RECONCILE_CRON = "* * * * *";
 export const ROLLUP_CRON = "*/5 * * * *";
 export const ARCHIVE_CRON = "0 3 * * *";
 export const BACKUP_CRON = "0 20 * * *";
+
+const DAY_MS = 86_400_000;
 
 async function beatSafe(
 	deps: Deps,
@@ -48,6 +51,14 @@ export async function runScheduled(cron: string, deps: Deps): Promise<void> {
 			logger.info("sessions.purged", { count });
 		} catch (err) {
 			logger.error("sessions.purge_failed", { error: String(err) });
+		}
+		try {
+			const { value: storage } = await readSetting(deps.db, STORAGE_SETTING);
+			const cutoff = deps.now() - storage.ingress_log_retention_days * DAY_MS;
+			const count = await purgeExpiredIngressRequests(deps.db, cutoff);
+			logger.info("ingress_log.purged", { count });
+		} catch (err) {
+			logger.error("ingress_log.purge_failed", { error: String(err) });
 		}
 		return;
 	}

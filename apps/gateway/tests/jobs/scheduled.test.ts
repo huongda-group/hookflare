@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it, type MockInstance, vi } from "vitest";
-import { sessions, users } from "../../src/core/db/schema";
+import { ingressRequests, sessions, users } from "../../src/core/db/schema";
+import { newId } from "../../src/core/ids";
+import { upsertSetting } from "../../src/core/settings";
 import {
 	ARCHIVE_CRON,
 	RECONCILE_CRON,
@@ -9,6 +11,17 @@ import {
 } from "../../src/jobs/scheduled";
 import { fakeArchive, testDeps, withFailingBatch } from "../helpers/deps";
 import { faultyDeps } from "../helpers/faults";
+import { seedPipeline } from "../helpers/seed";
+
+const DAY = 86_400_000;
+
+const legacyStorage = {
+	archive_enabled: true,
+	hot_retention_days: 30,
+	failed_retention_days: 90,
+	archive_retention_days: null,
+	audit_retention_days: 365,
+};
 
 const lines = (
 	spy: MockInstance<typeof console.log> | MockInstance<typeof console.error>,
@@ -115,6 +128,88 @@ describe("runScheduled", () => {
 		expect(lines(err)).toContain("sessions.purge_failed");
 		log.mockRestore();
 		err.mockRestore();
+	});
+
+	it("reconcile cron purges ingress requests older than the retention", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const now = 1_800_000_000_000;
+		const deps = testDeps({ now: () => now });
+		const p = await seedPipeline(deps);
+		await upsertSetting(
+			deps.db,
+			"storage",
+			{ ...legacyStorage, ingress_log_retention_days: 3 },
+			now,
+		);
+		const old = newId("req", now - 4 * DAY);
+		const fresh = newId("req", now - 2 * DAY);
+		await deps.db.insert(ingressRequests).values(
+			[
+				[old, now - 4 * DAY],
+				[fresh, now - 2 * DAY],
+			].map(([id, receivedAt]) => ({
+				id: id as string,
+				projectId: p.project.id,
+				sourceId: p.source.id,
+				receivedAt: receivedAt as number,
+				outcome: "accepted" as const,
+				httpStatus: 202,
+			})),
+		);
+
+		await runScheduled(RECONCILE_CRON, deps);
+
+		const rows = await deps.db
+			.select()
+			.from(ingressRequests)
+			.where(eq(ingressRequests.sourceId, p.source.id));
+		expect(rows.map((r) => r.id)).toEqual([fresh]);
+	});
+
+	it("uses 14 days when the stored storage setting predates the field", async () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const now = 1_800_000_000_000;
+		const deps = testDeps({ now: () => now });
+		const p = await seedPipeline(deps);
+		await upsertSetting(deps.db, "storage", legacyStorage, now);
+		const old = newId("req", now - 15 * DAY);
+		const fresh = newId("req", now - 13 * DAY);
+		await deps.db.insert(ingressRequests).values(
+			[
+				[old, now - 15 * DAY],
+				[fresh, now - 13 * DAY],
+			].map(([id, receivedAt]) => ({
+				id: id as string,
+				projectId: p.project.id,
+				sourceId: p.source.id,
+				receivedAt: receivedAt as number,
+				outcome: "accepted" as const,
+				httpStatus: 202,
+			})),
+		);
+
+		await runScheduled(RECONCILE_CRON, deps);
+
+		const rows = await deps.db
+			.select()
+			.from(ingressRequests)
+			.where(eq(ingressRequests.sourceId, p.source.id));
+		expect(rows.map((r) => r.id)).toEqual([fresh]);
+		expect(lines(log)).toContain("ingress_log.purged");
+	});
+
+	it("a purge failure is logged and other reconcile work still runs", async () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		const deps = faultyDeps(testDeps(), {
+			d1: [{ match: /ingress_requests/ }],
+		});
+
+		await expect(runScheduled(RECONCILE_CRON, deps)).resolves.toBeUndefined();
+
+		expect(lines(err)).toContain("ingress_log.purge_failed");
+		expect(lines(log)).toContain("reconcile.run");
+		expect(lines(log)).toContain("sessions.purged");
 	});
 
 	it("logs archive.start_failed instead of throwing when the Workflow rejects", async () => {
