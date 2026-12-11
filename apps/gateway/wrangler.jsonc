@@ -32,6 +32,7 @@
 			{
 				"queue": "hookflare-deliveries",
 				"max_batch_size": 10,
+				"max_batch_timeout": 1,
 				// Only consecutive infra failures count here (retries are new
 				// messages, spec M2-1); 20 spans ~15 h before the DLQ.
 				"max_retries": 20,
