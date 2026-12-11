@@ -4,13 +4,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	deployConfig,
 	deployPlan,
 	migrationsApplied,
 	NO_PREVIOUS_VERSION,
 	parseBookmark,
 	parseCurrentVersion,
 	rollbackCommands,
+	WORKERS_BUILDS_CONFIG,
 	workerMissing,
+	workersCi,
 } from "./lib/deploy.mjs";
 import {
 	checkSmokeTarget,
@@ -41,15 +44,19 @@ function recordAt() {
 }
 
 const argv = process.argv.slice(2);
-const config = option(argv, "--config", "apps/gateway/wrangler.jsonc");
+const ci = workersCi(process.env);
+const config = deployConfig(
+	option(argv, "--config", "apps/gateway/wrangler.jsonc"),
+	ci,
+);
 const skipSmoke = argv.includes("--skip-smoke");
 const { name: worker, d1Name, publicBaseUrl } = readConfig(config);
 const urlVar = smokeUrlVar(worker);
 const smoke = smokeEnv(process.env, { urlVar });
 let plan;
 try {
-	plan = deployPlan({ smoke, skipSmoke });
-	if (smoke !== null && !skipSmoke) {
+	plan = deployPlan({ smoke, skipSmoke, ci });
+	if (plan.includes("smoke")) {
 		checkSmokeTarget(smoke.url, { worker, publicBaseUrl });
 	}
 } catch (err) {
@@ -70,7 +77,13 @@ const record = {
 };
 const started = [];
 
-if (skipSmoke) {
+if (ci) {
+	console.log(
+		`deploy: Workers Builds mode (WORKERS_CI=1), config ${WORKERS_BUILDS_CONFIG}`,
+	);
+}
+
+if (skipSmoke && !ci) {
 	console.warn(
 		[
 			"",
