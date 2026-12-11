@@ -206,7 +206,7 @@ export function ingressRoutes() {
 				source_id: sourceId,
 				error: String(err),
 			});
-			return unavailable("lookup_failed");
+			return unavailable("lookup_failed", { sizeBytes: body.byteLength });
 		}
 
 		const now = deps.now();
@@ -285,7 +285,10 @@ export function ingressRoutes() {
 				source_id: sourceId,
 				error: String(err),
 			});
-			return unavailable("store_failed");
+			return unavailable("store_failed", {
+				sizeBytes: body.byteLength,
+				payloadSha256,
+			});
 		}
 
 		const accepted = () => {
@@ -317,7 +320,11 @@ export function ingressRoutes() {
 				delivery_id: deliveryId,
 				error: String(err),
 			});
-			return unavailable("enqueue_failed", { eventId });
+			return unavailable("enqueue_failed", {
+				eventId,
+				sizeBytes: body.byteLength,
+				payloadSha256,
+			});
 		}
 
 		try {

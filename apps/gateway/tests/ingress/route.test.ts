@@ -904,7 +904,13 @@ describe("ingress request log", () => {
 		});
 		expect(res.status).toBe(503);
 		expect(await requestRows(base, p.source.id)).toMatchObject([
-			{ outcome: "unavailable", httpStatus: 503, reason: "lookup_failed" },
+			{
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason: "lookup_failed",
+				sizeBytes: 2,
+				payloadSha256: null,
+			},
 		]);
 	});
 
@@ -940,6 +946,8 @@ describe("ingress request log", () => {
 				httpStatus: 503,
 				reason: "store_failed",
 				eventId: null,
+				sizeBytes: 2,
+				payloadSha256: await sha256Of(new TextEncoder().encode("{}")),
 			},
 		]);
 	});
@@ -997,6 +1005,8 @@ describe("ingress request log", () => {
 				httpStatus: 503,
 				reason: "enqueue_failed",
 				eventId: event.id,
+				sizeBytes: 2,
+				payloadSha256: await sha256Of(new TextEncoder().encode("{}")),
 			},
 		]);
 	});

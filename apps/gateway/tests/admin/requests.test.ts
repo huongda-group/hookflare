@@ -81,6 +81,27 @@ describe("admin requests", () => {
 		expect(page.data.map((r) => r.id)).toEqual([c.id, a.id]);
 	});
 
+	it("project_id scopes the list to that project", async () => {
+		const { deps, p, row, api } = await fixture();
+		const other = await seedPipeline(deps);
+		const mine = row({ receivedAt: T0 });
+		const theirs = row({
+			receivedAt: T0 + 1,
+			projectId: other.project.id,
+			sourceId: other.source.id,
+		});
+		await insertIngressRequest(deps.db, mine);
+		await insertIngressRequest(deps.db, theirs);
+		const listed = async (projectId: string) =>
+			(
+				await (
+					await api.request("GET", `/requests?project_id=${projectId}`)
+				).json<Page>()
+			).data.map((r) => r.id);
+		expect(await listed(other.project.id)).toEqual([theirs.id]);
+		expect(await listed(p.project.id)).toEqual([mine.id]);
+	});
+
 	it("paginates with next_cursor", async () => {
 		const { deps, p, row, api } = await fixture();
 		const rows = [0, 1, 2].map((i) => row({ receivedAt: T0 + i }));

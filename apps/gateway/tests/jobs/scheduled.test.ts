@@ -131,7 +131,7 @@ describe("runScheduled", () => {
 	});
 
 	it("reconcile cron purges ingress requests older than the retention", async () => {
-		vi.spyOn(console, "log").mockImplementation(() => {});
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
 		const now = 1_800_000_000_000;
 		const deps = testDeps({ now: () => now });
 		const p = await seedPipeline(deps);
@@ -164,6 +164,7 @@ describe("runScheduled", () => {
 			.from(ingressRequests)
 			.where(eq(ingressRequests.sourceId, p.source.id));
 		expect(rows.map((r) => r.id)).toEqual([fresh]);
+		log.mockRestore();
 	});
 
 	it("uses 14 days when the stored storage setting predates the field", async () => {
@@ -196,6 +197,7 @@ describe("runScheduled", () => {
 			.where(eq(ingressRequests.sourceId, p.source.id));
 		expect(rows.map((r) => r.id)).toEqual([fresh]);
 		expect(lines(log)).toContain("ingress_log.purged");
+		log.mockRestore();
 	});
 
 	it("a purge failure is logged and other reconcile work still runs", async () => {

@@ -213,6 +213,55 @@ describe("createRequestLog", () => {
 		expect(all.filter((r) => r.aggregated)).toMatchObject([{ count: 6 }]);
 	});
 
+	it("throttles limiter_failed through the shared budget and aggregates it with a fixed reason", async () => {
+		const { record, rows } = await setup();
+		const limiterFailed: RequestLogEntry = {
+			outcome: "unavailable",
+			httpStatus: 503,
+			reason: "limiter_failed",
+		};
+		repeat(25, () => record(limiterFailed));
+		const all = await rows();
+		expect(all.filter((r) => !r.aggregated)).toHaveLength(20);
+		expect(all.filter((r) => r.aggregated)).toMatchObject([
+			{ outcome: "unavailable", reason: "limiter_failed", count: 1 },
+		]);
+	});
+
+	it("does not throttle other unavailable reasons", async () => {
+		const { record, rows } = await setup();
+		repeat(25, () =>
+			record({ outcome: "unavailable", httpStatus: 503, reason: "store_failed" }),
+		);
+		const all = await rows();
+		expect(all.filter((r) => !r.aggregated)).toHaveLength(25);
+	});
+
+	it("stores a null reason on aggregated unauthenticated rows", async () => {
+		const { record, rows } = await setup();
+		repeat(21, () => record(unauthorized));
+		const aggregated = (await rows()).filter((r) => r.aggregated);
+		expect(aggregated).toMatchObject([{ reason: null }]);
+	});
+
+	it("truncates content_type to 256 characters on full and aggregated rows", async () => {
+		const { deps, p, logger, rows } = await setup();
+		const log = createRequestLog(deps, logger, {
+			projectId: p.project.id,
+			sourceId: p.source.id,
+			receivedAt: T0,
+			headers: {},
+			contentType: "x".repeat(300),
+		});
+		log.record({ outcome: "rate_limited", httpStatus: 429 });
+		log.record({ outcome: "accepted", httpStatus: 202 });
+		const all = await rows();
+		expect(all).toHaveLength(2);
+		for (const row of all) {
+			expect(row.contentType).toBe("x".repeat(256));
+		}
+	});
+
 	it("does not flush before the flush interval", async () => {
 		const { record, advance, rows, settle } = await setup();
 		repeat(23, () => record(unauthorized));

@@ -11,6 +11,7 @@ export const HEADER_CAP_BYTES = 8192;
 export const FULL_ROW_LIMIT = 20;
 export const WINDOW_MS = 60_000;
 export const FLUSH_INTERVAL_MS = 10_000;
+export const CONTENT_TYPE_CAP = 256;
 
 export type RequestLogBase = {
 	projectId: string;
@@ -45,6 +46,8 @@ const UNAUTHENTICATED_OUTCOMES = new Set<IngressOutcome>([
 	"invalid_request",
 	"payload_too_large",
 ]);
+
+const LIMITER_FAILED = "limiter_failed";
 
 const aggregates = new Map<string, AggState>();
 const budgets = new Map<string, Budget>();
@@ -98,18 +101,31 @@ function takeFullRowBudget(sourceId: string, now: number): boolean {
 	return true;
 }
 
+function isThrottled(entry: RequestLogEntry): boolean {
+	return (
+		UNAUTHENTICATED_OUTCOMES.has(entry.outcome) ||
+		(entry.outcome === "unavailable" && entry.reason === LIMITER_FAILED)
+	);
+}
+
 function shouldAggregate(
-	outcome: IngressOutcome,
+	entry: RequestLogEntry,
 	sourceId: string,
 	now: number,
 ): boolean {
-	if (outcome === "rate_limited") {
+	if (entry.outcome === "rate_limited") {
 		return true;
 	}
-	if (UNAUTHENTICATED_OUTCOMES.has(outcome)) {
+	if (isThrottled(entry)) {
 		return !takeFullRowBudget(sourceId, now);
 	}
 	return false;
+}
+
+function aggregateKey(sourceId: string, entry: RequestLogEntry): string {
+	return entry.outcome === "unavailable"
+		? `${sourceId}:unavailable:${entry.reason}`
+		: `${sourceId}:${entry.outcome}`;
 }
 
 export function createRequestLog(
@@ -117,6 +133,8 @@ export function createRequestLog(
 	logger: Logger,
 	base: RequestLogBase,
 ): { record(entry: RequestLogEntry): void } {
+	const cappedContentType =
+		base.contentType?.slice(0, CONTENT_TYPE_CAP) ?? null;
 	const guarded = (entry: RequestLogEntry, work: Promise<void>) => {
 		deps.defer(
 			work.catch((err) =>
@@ -155,9 +173,9 @@ export function createRequestLog(
 			receivedAt: now,
 			outcome: entry.outcome,
 			httpStatus: entry.httpStatus,
-			reason: entry.reason,
+			reason: entry.outcome === "unavailable" ? entry.reason : null,
 			headersJson: null,
-			contentType: base.contentType,
+			contentType: cappedContentType,
 			count: 1,
 			aggregated: true,
 		});
@@ -178,7 +196,7 @@ export function createRequestLog(
 	};
 
 	const recordAggregated = (entry: RequestLogEntry, now: number) => {
-		const key = `${base.sourceId}:${entry.outcome}`;
+		const key = aggregateKey(base.sourceId, entry);
 		const state = aggregates.get(key);
 		if (!state || now - state.windowStart >= WINDOW_MS) {
 			if (state && state.pending > 0) {
@@ -209,7 +227,7 @@ export function createRequestLog(
 				providerEventId: entry.providerEventId,
 				headersJson: capped.headers,
 				headersTruncated: capped.truncated,
-				contentType: base.contentType,
+				contentType: cappedContentType,
 				sizeBytes: entry.sizeBytes,
 				payloadSha256: entry.payloadSha256,
 			}),
@@ -219,7 +237,7 @@ export function createRequestLog(
 	return {
 		record(entry) {
 			const now = deps.now();
-			if (shouldAggregate(entry.outcome, base.sourceId, now)) {
+			if (shouldAggregate(entry, base.sourceId, now)) {
 				recordAggregated(entry, now);
 				return;
 			}
