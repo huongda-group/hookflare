@@ -102,7 +102,36 @@ export function workerMissing({ code, stdout, stderr }) {
 	return code !== 0 && /\[code: 10007\]/.test(`${stdout}\n${stderr}`);
 }
 
-export function deployPlan({ smoke, skipSmoke }) {
+export const WORKERS_BUILDS_CONFIG = "wrangler.jsonc";
+
+export function workersCi(env) {
+	return env.WORKERS_CI === "1";
+}
+
+export const PROD_CONFIG = "apps/gateway/wrangler.jsonc";
+
+export function deployConfig(requested, ci) {
+	if (!ci) {
+		return requested;
+	}
+	if (requested !== PROD_CONFIG) {
+		throw new Error(
+			`deploy: Workers Builds mode only deploys ${WORKERS_BUILDS_CONFIG} for --config ${PROD_CONFIG}, got ${requested}`,
+		);
+	}
+	return WORKERS_BUILDS_CONFIG;
+}
+
+export function ciFailureNote(started) {
+	return started.includes("migrate")
+		? "rollback: Workers Builds mode records no restore point; D1 migrations may have been applied, see docs/runbook.md#rollback"
+		: "rollback: nothing changed remotely; nothing to roll back";
+}
+
+export function deployPlan({ smoke, skipSmoke, ci = false }) {
+	if (ci) {
+		return ["migrate", "deploy"];
+	}
 	if (smoke === null && !skipSmoke) {
 		throw new Error(
 			"deploy: smoke env missing; set it (see docs/runbook.md#deploy-and-smoke) or pass --skip-smoke",
