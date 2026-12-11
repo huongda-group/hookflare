@@ -31,5 +31,21 @@
 		"apps/*",
 		"packages/*",
 		"tools/*"
-	]
+	],
+	"cloudflare": {
+		"bindings": {
+			"SECRETS_KEY": {
+				"description": "Encrypts source secrets, signing secrets, and alert channels. Generate with `openssl rand -base64 32` and keep it in a password manager: a backup cannot replace it."
+			},
+			"TURNSTILE_SITE_KEY": {
+				"description": "Leave empty for now. To enable [Turnstile](https://developers.cloudflare.com/turnstile/) later, set this together with the `TURNSTILE_SECRET_KEY` secret; setting only one blocks login."
+			},
+			"PUBLIC_BASE_URL": {
+				"description": "Optional. Public origin for ingress URLs, e.g. `https://hooks.example.com`. Empty uses the dashboard's origin."
+			},
+			"LOG_LEVEL": {
+				"description": "One of `debug`, `info`, `warn`, `error`."
+			}
+		}
+	}
 }

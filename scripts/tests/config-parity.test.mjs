@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { WORKERS_BUILDS_CONFIG } from "../lib/deploy.mjs";
 import { parseJsonc } from "../lib/jsonc.mjs";
 
 export const PARITY_IGNORED_PATHS = [
@@ -20,13 +21,16 @@ export const PARITY_IGNORED_PATHS = [
 	"ratelimits[].namespace_id",
 ];
 
-const dir = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"..",
-	"apps",
-	"gateway",
-);
+export const ROOT_ONLY_PATHS = [
+	"$schema",
+	"main",
+	"assets.directory",
+	"d1_databases[].database_id",
+	"d1_databases[].migrations_dir",
+];
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const dir = join(repoRoot, "apps", "gateway");
 
 function loadConfigs() {
 	const prod = parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8"));
@@ -136,6 +140,64 @@ describe("config parity", () => {
 					(n === "hookflare-staging" || n.endsWith("-staging")),
 				`expected staging name, got ${n}`,
 			);
+		}
+	});
+});
+
+function dotenvKeys(text) {
+	return text
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line !== "" && !line.startsWith("#"))
+		.map((line) => line.split("=")[0]);
+}
+
+describe("root deploy-button config", () => {
+	const root = parseJsonc(
+		readFileSync(join(repoRoot, WORKERS_BUILDS_CONFIG), "utf8"),
+	);
+	const { prod } = loadConfigs();
+	const rootPackage = JSON.parse(
+		readFileSync(join(repoRoot, "package.json"), "utf8"),
+	);
+
+	it("root matches prod except root-only paths", () => {
+		const ignored = new Set(ROOT_ONLY_PATHS);
+		assert.deepStrictEqual(
+			stripIgnoredPaths(root, ignored),
+			stripIgnoredPaths(prod, ignored),
+		);
+	});
+
+	it("root config has no database_id", () => {
+		for (const db of root.d1_databases) {
+			assert.equal("database_id" in db, false);
+		}
+	});
+
+	it("root paths point into the workspace", () => {
+		assert.equal(root.main, "apps/gateway/src/index.ts");
+		assert.equal(root.assets.directory, "apps/dashboard/dist");
+		assert.equal(
+			root.d1_databases[0].migrations_dir,
+			"apps/gateway/migrations",
+		);
+		assert.equal(root.d1_databases[0].binding, "DB");
+		assert.ok(existsSync(join(repoRoot, root.main)));
+		assert.ok(existsSync(join(repoRoot, root.d1_databases[0].migrations_dir)));
+	});
+
+	it("root .dev.vars.example lists only SECRETS_KEY", () => {
+		assert.deepEqual(
+			dotenvKeys(readFileSync(join(repoRoot, ".dev.vars.example"), "utf8")),
+			["SECRETS_KEY"],
+		);
+	});
+
+	it("every root secret and var has a binding description", () => {
+		const bindings = rootPackage.cloudflare.bindings;
+		for (const key of ["SECRETS_KEY", ...Object.keys(root.vars)]) {
+			assert.equal(typeof bindings[key]?.description, "string", key);
 		}
 	});
 });
