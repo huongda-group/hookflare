@@ -45,8 +45,8 @@ export function StatusFilter({
 				))}
 				<DropdownMenuSeparator />
 				<p className="px-2 py-1.5 text-xs text-muted-foreground">
-					Matches any delivery in the event's history, which can differ from
-					the latest summary.
+					Matches any delivery in the event's history, which can differ from the
+					latest summary.
 				</p>
 			</DropdownMenuContent>
 		</DropdownMenu>
