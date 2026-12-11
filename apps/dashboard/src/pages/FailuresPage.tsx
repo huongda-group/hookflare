@@ -5,10 +5,10 @@ import { useState } from "react";
 import { z } from "zod";
 import { CursorTable } from "@/components/CursorTable";
 import { DestinationSelect } from "@/components/DestinationSelect";
+import { EventTimeFilter } from "@/components/EventTimeFilter";
 import { IdText } from "@/components/IdText";
 import { ReplayDialog } from "@/components/ReplayDialog";
 import { StatusBadge } from "@/components/StatusBadge";
-import { TimeRangeFilter } from "@/components/TimeRangeFilter";
 import { TimeText } from "@/components/TimeText";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,6 +29,15 @@ export const failuresSearch = z.object({
 export type FailuresSearch = z.infer<typeof failuresSearch>;
 
 const MAX_BULK = 100;
+
+const CLEARED: Partial<FailuresSearch> = {
+	destination_id: undefined,
+	from: undefined,
+	to: undefined,
+};
+
+const hasAnyFilter = (v: FailuresSearch) =>
+	Object.keys(CLEARED).some((k) => v[k as keyof FailuresSearch] !== undefined);
 
 export function FailuresPage({
 	projectId,
@@ -78,51 +87,42 @@ export function FailuresPage({
 					</Button>
 				)}
 			</div>
-			<Tabs
-				value={tab}
-				onValueChange={(v) => set({ tab: v as FailuresSearch["tab"] })}
-			>
-				<TabsList>
-					<TabsTrigger value="failed_final">Failed Final</TabsTrigger>
-					<TabsTrigger value="dead">Dead Letter</TabsTrigger>
-				</TabsList>
-			</Tabs>
-			<div className="flex flex-wrap items-center gap-4">
+			<div className="flex flex-wrap items-center gap-2">
+				<Tabs
+					value={tab}
+					onValueChange={(v) => set({ tab: v as FailuresSearch["tab"] })}
+				>
+					<TabsList>
+						<TabsTrigger value="failed_final">Failed Final</TabsTrigger>
+						<TabsTrigger value="dead">Dead Letter</TabsTrigger>
+					</TabsList>
+				</Tabs>
 				<DestinationSelect
 					projectId={projectId}
 					value={search.destination_id}
 					onChange={(destination_id) => set({ destination_id })}
 				/>
-				<div>
-					<div className="flex items-center gap-2">
-						<Checkbox
-							id="unresolved"
-							checked={search.unresolved}
-							onCheckedChange={(v) => set({ unresolved: v === true })}
-							aria-describedby="unresolved-hint"
-						/>
-						<Label htmlFor="unresolved">
-							Unresolved only (no successful replay)
-						</Label>
-					</div>
-					<p
-						id="unresolved-hint"
-						className="mt-1 text-xs text-muted-foreground"
-					>
-						Shows only failures with no successful replay.
-					</p>
+				<EventTimeFilter
+					from={search.from}
+					to={search.to}
+					onChange={(r) => set(r)}
+				/>
+				<div className="flex items-center gap-2">
+					<Checkbox
+						id="unresolved"
+						checked={search.unresolved}
+						onCheckedChange={(v) => set({ unresolved: v === true })}
+					/>
+					<Label htmlFor="unresolved">
+						Unresolved only (no successful replay)
+					</Label>
 				</div>
+				{hasAnyFilter(search) && (
+					<Button type="button" variant="ghost" onClick={() => set(CLEARED)}>
+						Clear filters
+					</Button>
+				)}
 			</div>
-			<TimeRangeFilter
-				from={search.from}
-				to={search.to}
-				onChange={(r) => set(r)}
-			/>
-			{canReplay && (
-				<p className="text-xs text-muted-foreground">
-					Select up to {MAX_BULK} rows per bulk replay.
-				</p>
-			)}
 			{canReplay && selected.size > 0 && (
 				<div
 					role="status"

@@ -2,6 +2,7 @@ import {
 	DELIVERY_STATUS_VALUES,
 	type DeliveryStatusValue,
 } from "@hookflare/shared";
+import { ChevronDownIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
@@ -30,6 +31,7 @@ export function StatusFilter({
 			<DropdownMenuTrigger asChild>
 				<Button type="button" variant="outline">
 					{selected.size ? `Status · ${selected.size}` : "Status"}
+					<ChevronDownIcon className="size-4 opacity-50" />
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" className="w-60">

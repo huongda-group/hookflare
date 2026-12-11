@@ -1,3 +1,4 @@
+import { ChevronDownIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FormField } from "@/components/FormField";
 import { Button } from "@/components/ui/button";
@@ -99,6 +100,7 @@ export function EventTimeFilter({
 				<DropdownMenuTrigger asChild>
 					<Button type="button" variant="outline">
 						{TRIGGER_LABEL[mode]}
+						<ChevronDownIcon className="size-4 opacity-50" />
 					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="start">
