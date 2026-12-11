@@ -4,10 +4,12 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+	ciFailureNote,
 	deployConfig,
 	deployPlan,
 	migrationsApplied,
 	NO_PREVIOUS_VERSION,
+	PROD_CONFIG,
 	parseBookmark,
 	parseCurrentVersion,
 	rollbackCommands,
@@ -413,6 +415,33 @@ describe("workers builds mode", () => {
 		assert.equal(
 			deployConfig("apps/gateway/wrangler.jsonc", false),
 			"apps/gateway/wrangler.jsonc",
+		);
+	});
+
+	it("deployConfig refuses a non-prod config in CI", () => {
+		assert.equal(PROD_CONFIG, "apps/gateway/wrangler.jsonc");
+		assert.throws(
+			() => deployConfig("apps/gateway/wrangler.staging.jsonc", true),
+			/Workers Builds mode only deploys/,
+		);
+		assert.equal(
+			deployConfig("apps/gateway/wrangler.staging.jsonc", false),
+			"apps/gateway/wrangler.staging.jsonc",
+		);
+	});
+
+	it("ciFailureNote warns about applied migrations once migrate started", () => {
+		assert.match(
+			ciFailureNote(["migrate"]),
+			/migrations may have been applied/,
+		);
+		assert.match(
+			ciFailureNote(["migrate", "deploy"]),
+			/docs\/runbook\.md#rollback/,
+		);
+		assert.equal(
+			ciFailureNote([]),
+			"rollback: nothing changed remotely; nothing to roll back",
 		);
 	});
 

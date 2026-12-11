@@ -4,10 +4,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	ciFailureNote,
 	deployConfig,
 	deployPlan,
 	migrationsApplied,
 	NO_PREVIOUS_VERSION,
+	PROD_CONFIG,
 	parseBookmark,
 	parseCurrentVersion,
 	rollbackCommands,
@@ -45,10 +47,13 @@ function recordAt() {
 
 const argv = process.argv.slice(2);
 const ci = workersCi(process.env);
-const config = deployConfig(
-	option(argv, "--config", "apps/gateway/wrangler.jsonc"),
-	ci,
-);
+let config;
+try {
+	config = deployConfig(option(argv, "--config", PROD_CONFIG), ci);
+} catch (err) {
+	console.error(err instanceof Error ? err.message : String(err));
+	process.exit(1);
+}
 const skipSmoke = argv.includes("--skip-smoke");
 const { name: worker, d1Name, publicBaseUrl } = readConfig(config);
 const urlVar = smokeUrlVar(worker);
@@ -98,6 +103,10 @@ if (skipSmoke && !ci) {
 
 function fail(step, detail) {
 	console.error(`deploy: step "${step}" failed: ${detail}`);
+	if (ci) {
+		console.error(ciFailureNote(started));
+		process.exit(1);
+	}
 	const commands =
 		record.bookmark === "unknown" || record.previousVersion === "unknown"
 			? []
