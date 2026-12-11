@@ -71,7 +71,7 @@ describe("rollup backfill", () => {
 		const base = { ...testDeps(), now: () => T + 60_000 };
 		await setCursor(base, JSON.stringify(T - 10 * HOUR_MS));
 		const deps = faultyDeps(base, {
-			d1: [{ match: /delete from "stats_hourly"/i, on: { nth: 5 } }],
+			d1: [{ match: /EXISTS/i, on: { nth: 5 } }],
 		});
 		const report = await rollup(deps, logger);
 		expect(report.failed_hours).toEqual([T - 12 * HOUR_MS]);

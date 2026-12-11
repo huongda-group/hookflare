@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	deliveries,
 	deliveryAttempts,
@@ -161,5 +161,70 @@ describe("rollup", () => {
 					),
 				),
 		).toHaveLength(1);
+	});
+});
+
+describe("rollup idle hours", () => {
+	it("skips an hour with no activity without touching D1 writes", async () => {
+		const H = T + 500 * HOUR_MS;
+		const deps = at(H + 10 * 60_000);
+		const batch = vi.spyOn(deps.db, "batch");
+		const report = await rollup(deps, logger);
+		expect(report.rows).toEqual({
+			[H]: 0,
+			[H - HOUR_MS]: 0,
+			[H - 2 * HOUR_MS]: 0,
+		});
+		expect(report.failed_hours).toEqual([]);
+		expect(batch).not.toHaveBeenCalled();
+	});
+
+	it("still clears stale stats rows for an hour whose source data is gone", async () => {
+		const H = T + 600 * HOUR_MS;
+		const deps = at(H + 10 * 60_000);
+		const p = await seedPipeline(deps);
+		await deps.db.insert(statsHourly).values({
+			hour: H,
+			projectId: p.project.id,
+			sourceId: p.source.id,
+			destinationId: p.destination.id,
+			received: 5,
+			delivered: 0,
+			failedFinal: 0,
+			dead: 0,
+			attempts: 0,
+		});
+		await rollup(deps, logger);
+		expect(
+			await deps.db.select().from(statsHourly).where(eq(statsHourly.hour, H)),
+		).toEqual([]);
+	});
+
+	it("rolls up an hour that only has attempts", async () => {
+		const H = T + 700 * HOUR_MS;
+		const seedAt = at(H - 48 * HOUR_MS);
+		const p = await seedPipeline(seedAt);
+		const d = await seedDelivery(seedAt, p, {
+			status: "retrying",
+		});
+		await attempt(seedAt, d.deliveryId, 1, H + 1_000);
+		await rollup(at(H + 10 * 60_000), logger);
+		expect(
+			await seedAt.db
+				.select()
+				.from(statsHourly)
+				.where(
+					and(eq(statsHourly.hour, H), eq(statsHourly.projectId, p.project.id)),
+				),
+		).toMatchObject([{ attempts: 1, received: 0 }]);
+	});
+
+	it("marks the hour failed when the activity probe errors", async () => {
+		const H = T + 800 * HOUR_MS;
+		const deps = faultyDeps(at(H + 10 * 60_000), {
+			d1: [{ match: /EXISTS/i, on: { nth: 1 } }],
+		});
+		const report = await rollup(deps, logger);
+		expect(report.failed_hours).toEqual([H]);
 	});
 });

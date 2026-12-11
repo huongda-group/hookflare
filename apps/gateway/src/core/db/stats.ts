@@ -76,6 +76,18 @@ export function rollupHourStatements(db: Db, hour: number) {
 	] as const;
 }
 
+export async function hourHasActivity(db: Db, hour: number): Promise<boolean> {
+	const end = hour + HOUR_MS;
+	const [row] = await db.all<{ active: number }>(sql`
+		SELECT (
+			EXISTS (SELECT 1 FROM webhook_events WHERE received_at >= ${hour} AND received_at < ${end})
+			OR EXISTS (SELECT 1 FROM deliveries WHERE status IN ('delivered', 'failed_final', 'dead') AND completed_at >= ${hour} AND completed_at < ${end})
+			OR EXISTS (SELECT 1 FROM delivery_attempts WHERE started_at >= ${hour} AND started_at < ${end})
+			OR EXISTS (SELECT 1 FROM stats_hourly WHERE hour = ${hour})
+		) AS active`);
+	return row.active === 1;
+}
+
 export async function oldestEventAt(db: Db): Promise<number | null> {
 	const row = await db
 		.select({ at: min(webhookEvents.receivedAt) })
