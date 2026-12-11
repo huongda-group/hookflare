@@ -43,6 +43,8 @@ Use the schema and migration files below for table and column names. The `ingres
 
 Splitting ingress into a separate Worker is a future possibility, not the current deployment model. Throughput estimates are design targets until measured; see [operations](operations.md).
 
+Idle D1 cost: with no webhook traffic, nearly all D1 usage comes from the minute and five-minute crons. A 2026-12-10 production measurement (24 h, idle) showed about 86.6k rows read and 5.1k rows written, mostly from the `backup_stale` query, the rollup, the heartbeat upserts, and the `new_dead` cursor upsert. Since 1.2.1, scheduled jobs avoid writes that change nothing: reconcile and alerts share one heartbeat write, the dead cursor is written only when it advances, the rollup skips hours with no activity, and `backup_stale` reads its `MAX(finished_at)` through the `backups(status, finished_at)` index. The target is about 50k reads and 2.2k writes per idle day, with identical alerts, `/healthz` results, and `stats_hourly` contents. Boundaries: reconcile and alerts stay every minute (reconcile is the recovery path for failed queue sends), there is no global idle short-circuit that skips jobs when nothing is in flight (purges, `backup_stale`, and `d1_storage` must run regardless of traffic), and scheduled jobs add no KV or isolate caches.
+
 ## Source and verification entry points
 
 The files below define this behavior and its tests.
