@@ -2,6 +2,8 @@
 
 **A reliable inbound webhook gateway that runs entirely on Cloudflare.**
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/huongda-group/hookflare)
+
 Hookflare sits between webhook providers (Stripe, GitHub, Shopify, your own services…) and your backends. It authenticates incoming webhooks according to source configuration, persists them, and delivers them asynchronously. The dashboard lets operators inspect attempts and replay eligible events.
 
 [Documentation and screenshots](https://huongda.com/opensource/hookflare) · [Feature documentation](docs/README.md) · [Operations runbook](docs/runbook.md) · [Release index](CHANGELOG.md)
@@ -55,7 +57,7 @@ D1 is the source of truth. The queue is only a transport, so the reconciler can 
 
 ## Installation
 
-Two paths: run everything locally in a few minutes (no Cloudflare account needed), or deploy your own instance to Cloudflare.
+Three paths: deploy your own instance with one click (no clone or local setup), run everything locally in a few minutes (no Cloudflare account needed), or deploy to Cloudflare from a clone with full control over the deploy.
 
 ### Prerequisites
 
@@ -64,6 +66,16 @@ Two paths: run everything locally in a few minutes (no Cloudflare account needed
 - For a Cloudflare deployment: a Cloudflare account on **Workers Paid** (Queues, Durable Objects, and Workflows; 14-day queue retention)
 
 Wrangler is a dev dependency, so `pnpm exec wrangler` needs no global install.
+
+### Option 0: one-click deploy
+
+Requires a Cloudflare account on **Workers Paid**. Click the **Deploy to Cloudflare** button at the top of this page. Cloudflare clones this repository into your GitHub or GitLab account and creates the D1 database `hookflare`, the `hookflare-deliveries` queue and its dead-letter queue, the `hookflare-payloads` and `hookflare-backups` R2 buckets, the `DestinationLimiter` Durable Object, and the `hookflare-archive`/`hookflare-backup` Workflows.
+
+1. On the setup page, enter `SECRETS_KEY` (generate it with `openssl rand -base64 32` and keep it in your password manager). Leave the Build command (`pnpm run build`) and the Deploy command (`pnpm run deploy`) as prefilled.
+2. When the deploy finishes, open `https://<your-worker-domain>/` and create the first admin immediately, before the URL is shared (see [step 5](#option-b-deploy-to-cloudflare) of Option B).
+3. Turnstile and `PUBLIC_BASE_URL` are optional and can be set later in the new repository (see [step 3](#option-b-deploy-to-cloudflare) of Option B).
+
+Every push to the new repository redeploys through [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/). That path applies D1 migrations and deploys, but records no restore point and runs no smoke test; for those, deploy with `pnpm run deploy` from a clone as in Option B.
 
 ### Option A: run locally
 

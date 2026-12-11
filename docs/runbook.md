@@ -40,6 +40,8 @@ In commands below, replace `<config>`, `<db-name>`, `<backup-prefix>`, and `<ver
 
 See [login](login.md), [API tokens](api-tokens.md), and the [root quick start](../README.md) for account and first-webhook details.
 
+**Deploy button.** The root [`wrangler.jsonc`](../wrangler.jsonc) exists only for the README's **Deploy to Cloudflare** button: it has repo-root paths and no `database_id`, so the button provisions fresh resources in the deployer's account. [`scripts/tests/config-parity.test.mjs`](../scripts/tests/config-parity.test.mjs) keeps it in parity with `apps/gateway/wrangler.jsonc`; change both together. On Workers Builds (`WORKERS_CI=1`), `scripts/deploy.mjs` switches to the root config and runs only migrate and deploy, with no restore point, smoke, or record file; root `.dev.vars.example` lists only `SECRETS_KEY`, and `package.json` → `cloudflare.bindings` holds the setup-page descriptions. Button provisioning (queue DLQ, Workflows, SQLite Durable Object) and the pnpm 12 / Node 24 toolchain on Workers Builds are **(verify on staging in drill)**.
+
 ## Deploy and smoke
 
 ```bash
