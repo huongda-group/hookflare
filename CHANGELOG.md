@@ -7,6 +7,19 @@ For deployment and compatibility, see the [operations runbook](docs/runbook.md).
 
 See the [feature documentation](docs/README.md) for the current checkout.
 
+## [1.2.0] - 2026-12-11
+
+Adds the ingress request log: every request to an existing, active source is
+recorded with its outcome (accepted, duplicate, unauthorized, payload too
+large, invalid, rate limited, unavailable), HTTP status, reason, and redacted
+headers, and is browsable on the new Monitor → Requests page and from event
+detail. Retention is configurable in Settings → Storage (default 14 days).
+Also adds a one-click **Deploy to Cloudflare** button backed by Workers Builds.
+Includes the expand-only migration `0002_long_mephisto`.
+See the [request log documentation](https://github.com/huongda-group/hookflare/blob/1.2.0/docs/requests.md)
+and the [operations runbook](https://github.com/huongda-group/hookflare/blob/1.2.0/docs/runbook.md)
+for the deploy button and new log signals.
+
 ## [1.1.0] - 2026-12-09
 
 Adds OpenID Connect single sign-on for dashboard users, managed in
@@ -25,6 +38,7 @@ operator dashboard, built-in login with API tokens and RBAC, alerts, archival,
 and D1 backups. See the [feature documentation](https://github.com/huongda-group/hookflare/tree/1.0.0/docs)
 at this tag and the [installation guide](https://github.com/huongda-group/hookflare/tree/1.0.0#installation).
 
-[Unreleased]: https://github.com/huongda-group/hookflare/compare/1.1.0...HEAD
+[Unreleased]: https://github.com/huongda-group/hookflare/compare/1.2.0...HEAD
+[1.2.0]: https://github.com/huongda-group/hookflare/releases/tag/1.2.0
 [1.1.0]: https://github.com/huongda-group/hookflare/releases/tag/1.1.0
 [1.0.0]: https://github.com/huongda-group/hookflare/releases/tag/1.0.0
