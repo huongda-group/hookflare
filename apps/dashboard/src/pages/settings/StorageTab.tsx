@@ -31,6 +31,7 @@ const DAYS = [
 	["hot_retention_days", "Hot retention (days)"],
 	["failed_retention_days", "Failed retention (days)"],
 	["audit_retention_days", "Audit retention (days)"],
+	["ingress_log_retention_days", "Request log retention (days)"],
 ] as const;
 
 export function StorageTab() {

@@ -30,6 +30,7 @@ test.each([
 	["/failures", "Failures"],
 	["/login", "Sign in"],
 	["/projects", "Projects"],
+	["/requests", "Requests"],
 	["/projects/example", "Project details"],
 	["/settings", "Settings"],
 	["/setup", "Setup"],

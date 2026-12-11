@@ -42,6 +42,7 @@ const KNOWN_SEGMENTS = {
 	projects: { label: "Projects", to: "/projects" },
 	endpoints: { label: "Endpoints", to: "/endpoints" },
 	events: { label: "Events", to: "/events" },
+	requests: { label: "Requests", to: "/requests" },
 	failures: { label: "Failures", to: "/failures" },
 	alerts: { label: "Alerts", to: "/alerts" },
 	archives: { label: "Archives", to: "/archives" },

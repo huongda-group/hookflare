@@ -1,6 +1,7 @@
 import type { EventSummary, WebhookEvent } from "@hookflare/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { insertIngressRequest } from "../../src/core/db/ingress-requests";
 import { deliveries } from "../../src/core/db/schema";
 import { newId } from "../../src/core/ids";
 import { createLogger } from "../../src/core/log";
@@ -52,6 +53,41 @@ describe("admin events", () => {
 		]);
 		expect(JSON.stringify(event)).not.toContain("hello");
 		expect(Object.keys(event)).not.toContain("body_inline");
+	});
+
+	it("event detail includes request_count of accepted and duplicate requests", async () => {
+		const deps = testDeps();
+		const p = await seedPipeline(deps);
+		const { eventId } = await seedDelivery(deps, p);
+		const other = await seedDelivery(deps, p);
+		const base = {
+			projectId: p.project.id,
+			sourceId: p.source.id,
+			receivedAt: 1,
+			httpStatus: 202,
+		};
+		const rows = [
+			{ outcome: "accepted", eventId },
+			{ outcome: "duplicate", eventId },
+			{ outcome: "unauthorized", eventId },
+			{ outcome: "accepted", eventId: other.eventId },
+		] as const;
+		for (const r of rows) {
+			await insertIngressRequest(deps.db, {
+				...base,
+				id: newId("req", 1),
+				...r,
+			});
+		}
+		const api = await adminApp(deps);
+		const event = await (
+			await api.request("GET", `/events/${eventId}`)
+		).json<WebhookEvent>();
+		expect(event.request_count).toBe(2);
+		const none = await (
+			await api.request("GET", `/events/${other.eventId}`)
+		).json<WebhookEvent>();
+		expect(none.request_count).toBe(1);
 	});
 
 	it("returns 404 for an unknown event", async () => {

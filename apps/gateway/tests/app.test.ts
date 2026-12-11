@@ -16,6 +16,36 @@ function envWithDb(db: unknown): typeof env {
 	return { ...env, DB: db } as unknown as typeof env;
 }
 
+describe("app execution context", () => {
+	it("passes the execution context to createDeps when present", async () => {
+		const seen: unknown[] = [];
+		const app = createApp({
+			createDeps: (_env, ctx) => {
+				seen.push(ctx);
+				return testDeps();
+			},
+		});
+		const ctx = {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		} as unknown as ExecutionContext;
+		await app.fetch(new Request("http://x/healthz"), env, ctx);
+		expect(seen).toEqual([ctx]);
+	});
+
+	it("passes undefined when there is no execution context", async () => {
+		const seen: unknown[] = ["unset"];
+		const app = createApp({
+			createDeps: (_env, ctx) => {
+				seen[0] = ctx;
+				return testDeps();
+			},
+		});
+		await app.request("/healthz", {}, env);
+		expect(seen).toEqual([undefined]);
+	});
+});
+
 describe("app", () => {
 	it("GET /healthz returns 200 when D1 is healthy (migrations applied)", async () => {
 		const table = await env.DB.prepare(

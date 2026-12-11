@@ -22,7 +22,7 @@ The scheduled handler dispatches on the cron expression:
 
 | Cron (UTC) | Jobs |
 | --- | --- |
-| `* * * * *` | Reconcile lost or stuck deliveries ([delivery](delivery.md)), then [alerts](alerts.md), then purge expired sessions |
+| `* * * * *` | Reconcile lost or stuck deliveries ([delivery](delivery.md)), then [alerts](alerts.md), then purge expired sessions and expired [request log](requests.md) rows |
 | `*/5 * * * *` | Statistics rollup ([overview](overview.md)) |
 | `0 3 * * *` | Start the archive Workflow ([archives](archives.md)) |
 | `0 20 * * *` | Start the backup Workflow when enabled and none is running ([backups](backup-restore.md)) |
@@ -37,7 +37,7 @@ Handlers and jobs receive `db`, `queue`, `payloads`, `backups`, `fetch`, `resolv
 
 D1 is authoritative for delivery state and attempt budget. Conditional leases prevent duplicate queue messages from causing concurrent writes; lease fencing prevents stale workers from committing attempts. Durable persistence precedes ingress acceptance. Secrets are encrypted at rest and redacted in API responses.
 
-Use the schema and migration files below for table and column names. SSO flow state lives in a short-lived sealed cookie; users carry optional SSO identity columns alongside the password hash. See [single sign-on](sso.md). See [migration safety](runbook.md#migrations) for compatibility across releases.
+Use the schema and migration files below for table and column names. The `ingress_requests` table (the [request log](requests.md)) is written by ingress in the background and has no foreign key to events. SSO flow state lives in a short-lived sealed cookie; users carry optional SSO identity columns alongside the password hash. See [single sign-on](sso.md). See [migration safety](runbook.md#migrations) for compatibility across releases.
 
 ## Ideas, boundaries, and open work
 

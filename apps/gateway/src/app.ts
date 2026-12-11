@@ -1,10 +1,10 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { turnstileConfig } from "./admin/auth/turnstile";
 import { ADMIN_API_PREFIX, adminRoutes } from "./admin/router";
 import { heartbeatStale, readHeartbeat } from "./core/heartbeat";
 import { createLogger, type Logger } from "./core/log";
 import type { Role } from "./core/rbac";
-import { createDeps, type Deps } from "./deps";
+import { createDeps, type Deferrer, type Deps } from "./deps";
 import type { AppEnv } from "./env";
 import { ingressRoutes } from "./ingress/route";
 
@@ -22,7 +22,7 @@ export type AppBindings = {
 
 export type AppOptions = {
 	healthTimeoutMs?: number;
-	createDeps?: (env: AppEnv) => Deps;
+	createDeps?: (env: AppEnv, ctx?: Deferrer) => Deps;
 };
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -41,6 +41,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 	});
 }
 
+function executionContext(c: Context): Deferrer | undefined {
+	try {
+		return c.executionCtx;
+	} catch {
+		return undefined;
+	}
+}
+
 export function createApp(options: AppOptions = {}) {
 	const healthTimeoutMs = options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS;
 	const buildDeps = options.createDeps ?? createDeps;
@@ -50,7 +58,7 @@ export function createApp(options: AppOptions = {}) {
 		const requestId = c.req.header("cf-ray") ?? crypto.randomUUID();
 		c.set("requestId", requestId);
 		c.set("logger", createLogger(c.env, { request_id: requestId }));
-		c.set("deps", buildDeps(c.env));
+		c.set("deps", buildDeps(c.env, executionContext(c)));
 		await next();
 	});
 

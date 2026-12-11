@@ -154,6 +154,8 @@ Neither restore path restores R2 payloads or Worker secrets. Missing payload obj
 
 Use a dedicated HMAC canary source pointing to the sink; the invalid signature must not create an event. Notify after two consecutive failures, and record actual intervals if the monitor cannot meet the targets. `/healthz` returns `503` with `status: degraded` and `reason: jobs_stale` when the reconcile heartbeat is more than five minutes old, or when no reconcile beat exists five minutes after the first heartbeat of any job, and `reason: d1_unavailable` when the D1 probe fails. A `200` with `reason: jobs_unknown` means no heartbeat has been written yet; it is not proof that scheduled jobs have run. Health/login probes do not replace delivery smoke.
 
+Also watch these log signals in Workers Logs: `ingress.request_log_failed` (a request-log write failed; ingress responses are unaffected) and `ingress_log.purge_failed` (the retention purge failed; the table keeps growing until it recovers). See [requests](requests.md).
+
 ## Incidents
 
 Start with `/healthz`, the latest deploy record, and `pnpm exec wrangler tail --config <config>`. Admin API paths below use `/api/admin/v1`. Close an incident only after the affected behavior recovers, not just after an action succeeds.

@@ -16,6 +16,36 @@ const detail = (o = {}) =>
 const { createObjectURL, revokeObjectURL } = URL;
 
 describe("Event Detail", () => {
+	it("links to the request log with the retention window when received more than once", async () => {
+		server.use(detail({ request_count: 3 }));
+		renderApp("/events/evt_1");
+		const link = await screen.findByRole("link", {
+			name: "Received 3 times in the last 14 days",
+		});
+		expect(link).toHaveAttribute(
+			"href",
+			expect.stringMatching(/^\/requests\?.*event_id=evt_1/),
+		);
+		expect(link.getAttribute("href")).toContain("project_id=prj_1");
+	});
+	it("says recently while the settings are unavailable", async () => {
+		server.use(
+			detail({ request_count: 2 }),
+			http.get(apiUrl("/settings"), () =>
+				HttpResponse.json({ error: "forbidden" }, { status: 403 }),
+			),
+		);
+		renderApp("/events/evt_1");
+		expect(
+			await screen.findByRole("link", { name: "Received 2 times recently" }),
+		).toBeInTheDocument();
+	});
+	it("shows no received line for a single request", async () => {
+		server.use(detail({ request_count: 1 }));
+		renderApp("/events/evt_1");
+		await screen.findByRole("heading", { name: "evt_1" });
+		expect(screen.queryByText(/Received \d+ times/)).not.toBeInTheDocument();
+	});
 	it("shows the resolved source in the header and falls back to its exact ID", async () => {
 		let sourceLoads = 0;
 		server.use(

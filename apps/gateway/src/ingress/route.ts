@@ -19,6 +19,7 @@ import {
 import { getCachedSource, setCachedSource } from "../core/source-cache";
 import { bodyCap } from "./body";
 import { extractEventId } from "./event-id";
+import { createRequestLog, type RequestLogEntry } from "./request-log";
 import { authHeaderName, verifiers } from "./verify";
 
 async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -32,10 +33,10 @@ export function ingressRoutes() {
 	routes.post("/:sourceId", async (c) => {
 		const { deps, logger } = c.var;
 		const sourceId = c.req.param("sourceId");
-		const reject = (
+		const rejected = (
 			status: 400 | 401 | 404 | 413 | 429,
 			error: string,
-			reason: string = error,
+			reason: string,
 			extra: Record<string, unknown> = {},
 		) => {
 			logger.info("ingress.rejected", {
@@ -47,7 +48,7 @@ export function ingressRoutes() {
 		};
 
 		if (!isId(sourceId, "src")) {
-			return reject(404, "not_found");
+			return rejected(404, "not_found", "not_found");
 		}
 		let bundle: SourceBundle | null | undefined = getCachedSource(
 			sourceId,
@@ -69,9 +70,48 @@ export function ingressRoutes() {
 			bundle?.source.status !== "active" ||
 			bundle.projectStatus !== "active"
 		) {
-			return reject(404, "not_found");
+			return rejected(404, "not_found", "not_found");
 		}
 		const { source, secret } = bundle;
+
+		const headers = storableHeaders(
+			c.req.raw.headers,
+			authHeaderName(source.authType, source.authConfig),
+		);
+		const contentType = c.req.header("content-type") ?? null;
+		const log = createRequestLog(deps, logger, {
+			projectId: source.projectId,
+			sourceId,
+			receivedAt: deps.now(),
+			headers,
+			contentType,
+		});
+		const reject = (
+			status: 400 | 401 | 413 | 429,
+			outcome:
+				| "invalid_request"
+				| "unauthorized"
+				| "payload_too_large"
+				| "rate_limited",
+			logReason: string | undefined,
+			reason: string,
+			extra: Record<string, unknown> = {},
+		) => {
+			log.record({ outcome, httpStatus: status, reason: logReason });
+			return rejected(status, outcome, reason, extra);
+		};
+		const unavailable = (
+			reason: string,
+			fields: Omit<RequestLogEntry, "outcome" | "httpStatus" | "reason"> = {},
+		) => {
+			log.record({
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason,
+				...fields,
+			});
+			return c.json({ error: "unavailable" }, 503);
+		};
 
 		let success: boolean;
 		try {
@@ -81,22 +121,26 @@ export function ingressRoutes() {
 				source_id: sourceId,
 				error: String(err),
 			});
-			return c.json({ error: "unavailable" }, 503);
+			return unavailable("limiter_failed");
 		}
 		if (!success) {
-			return reject(429, "rate_limited");
+			return reject(429, "rate_limited", undefined, "rate_limited");
 		}
 
 		let body: Uint8Array<ArrayBuffer> | null;
 		try {
 			body = await readCappedBody(c.req.raw, bodyCap(source.maxBodyBytes));
 		} catch (err) {
-			return reject(400, "invalid_request", "body_read_failed", {
-				error: String(err),
-			});
+			return reject(
+				400,
+				"invalid_request",
+				"body_read_failed",
+				"body_read_failed",
+				{ error: String(err) },
+			);
 		}
 		if (!body) {
-			return reject(413, "payload_too_large", "too_large");
+			return reject(413, "payload_too_large", "too_large", "too_large");
 		}
 
 		const url = new URL(c.req.url);
@@ -125,7 +169,7 @@ export function ingressRoutes() {
 			}
 		}
 		if (!verdict.ok) {
-			return reject(401, "unauthorized", "unauthorized", {
+			return reject(401, "unauthorized", verdict.reason, "unauthorized", {
 				verify_failure: verdict.reason,
 			});
 		}
@@ -145,6 +189,13 @@ export function ingressRoutes() {
 				source_id: sourceId,
 				event_id: existing,
 			});
+			log.record({
+				outcome: "duplicate",
+				httpStatus: 200,
+				eventId: existing,
+				providerEventId,
+				sizeBytes: body.byteLength,
+			});
 			return c.json({ duplicate: true, event_id: existing }, 200);
 		};
 		try {
@@ -155,15 +206,12 @@ export function ingressRoutes() {
 				source_id: sourceId,
 				error: String(err),
 			});
-			return c.json({ error: "unavailable" }, 503);
+			return unavailable("lookup_failed", { sizeBytes: body.byteLength });
 		}
 
 		const now = deps.now();
 		const eventId = newId("evt", now);
 		const deliveryId = newId("dlv", now);
-		const authHeader = authHeaderName(source.authType, source.authConfig);
-		const headers = storableHeaders(c.req.raw.headers, authHeader);
-		const contentType = c.req.header("content-type") ?? null;
 		const payloadSha256 = await sha256Hex(body);
 
 		const r2Key =
@@ -180,7 +228,10 @@ export function ingressRoutes() {
 					event_id: eventId,
 					error: String(err),
 				});
-				return c.json({ error: "unavailable" }, 503);
+				return unavailable("r2_put_failed", {
+					sizeBytes: body.byteLength,
+					payloadSha256,
+				});
 			}
 		}
 		const dropPayload = async () => {
@@ -234,7 +285,10 @@ export function ingressRoutes() {
 				source_id: sourceId,
 				error: String(err),
 			});
-			return c.json({ error: "unavailable" }, 503);
+			return unavailable("store_failed", {
+				sizeBytes: body.byteLength,
+				payloadSha256,
+			});
 		}
 
 		const accepted = () => {
@@ -244,6 +298,14 @@ export function ingressRoutes() {
 				delivery_id: deliveryId,
 				size_bytes: body.byteLength,
 				paused,
+			});
+			log.record({
+				outcome: "accepted",
+				httpStatus: 202,
+				eventId,
+				providerEventId,
+				sizeBytes: body.byteLength,
+				payloadSha256,
 			});
 			return c.json({ event_id: eventId }, 202);
 		};
@@ -258,7 +320,11 @@ export function ingressRoutes() {
 				delivery_id: deliveryId,
 				error: String(err),
 			});
-			return c.json({ error: "unavailable" }, 503);
+			return unavailable("enqueue_failed", {
+				eventId,
+				sizeBytes: body.byteLength,
+				payloadSha256,
+			});
 		}
 
 		try {
