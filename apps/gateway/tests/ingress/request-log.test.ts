@@ -231,7 +231,11 @@ describe("createRequestLog", () => {
 	it("does not throttle other unavailable reasons", async () => {
 		const { record, rows } = await setup();
 		repeat(25, () =>
-			record({ outcome: "unavailable", httpStatus: 503, reason: "store_failed" }),
+			record({
+				outcome: "unavailable",
+				httpStatus: 503,
+				reason: "store_failed",
+			}),
 		);
 		const all = await rows();
 		expect(all.filter((r) => !r.aggregated)).toHaveLength(25);
