@@ -151,6 +151,31 @@ describe("EventFilters", () => {
 		expect(onApply).not.toHaveBeenCalled();
 	});
 
+	it("does not open an evt_ ID on blur", async () => {
+		const { user, router, onApply } = await renderFilters();
+		await user.type(screen.getByLabelText("Search"), "evt_");
+		await user.tab();
+		expect(router.state.location.pathname).toBe("/");
+		expect(onApply).not.toHaveBeenCalled();
+	});
+
+	it("resets unapplied drafts and messages on Clear filters", async () => {
+		const { user } = await renderFilters({ status: ["dead"] });
+		await user.type(screen.getByLabelText("Search"), "pi_1");
+		await user.type(screen.getByLabelText("HTTP status"), "42");
+		await user.tab();
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Clear filters" }));
+		expect(screen.getByLabelText("Search")).toHaveValue("");
+		expect(screen.getByLabelText("HTTP status")).toHaveValue(null);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(
+			screen.queryByText(
+				"Choose a source (Source filter) to search by provider event ID.",
+			),
+		).not.toBeInTheDocument();
+	});
+
 	it("asks for a source before a provider ID search", async () => {
 		const { user, onApply } = await renderFilters();
 		await user.type(screen.getByLabelText("Search"), "pi_1{Enter}");

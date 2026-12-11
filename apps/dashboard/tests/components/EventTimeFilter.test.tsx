@@ -10,13 +10,18 @@ describe("EventTimeFilter", () => {
 	it("applies a preset immediately and labels the trigger", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
-		render(<EventTimeFilter onChange={onChange} now={now} />);
+		const { rerender } = render(
+			<EventTimeFilter onChange={onChange} now={now} />,
+		);
 		await user.click(screen.getByRole("button", { name: "Any time" }));
 		await user.click(screen.getByRole("menuitemradio", { name: "Last 24h" }));
 		expect(onChange).toHaveBeenLastCalledWith({
 			from: NOW - 86_400_000,
 			to: undefined,
 		});
+		rerender(
+			<EventTimeFilter from={NOW - 86_400_000} onChange={onChange} now={now} />,
+		);
 		expect(
 			screen.getByRole("button", { name: "Last 24h" }),
 		).toBeInTheDocument();
@@ -97,6 +102,62 @@ describe("EventTimeFilter", () => {
 			screen.getByRole("button", { name: "Any time" }),
 		).toBeInTheDocument();
 		expect(screen.queryByLabelText("From")).toBeNull();
+	});
+
+	it("shows Custom when a range appears after mount", () => {
+		const onChange = vi.fn();
+		const { rerender } = render(
+			<EventTimeFilter onChange={onChange} now={now} />,
+		);
+		rerender(<EventTimeFilter from={1} onChange={onChange} now={now} />);
+		expect(screen.getByRole("button", { name: "Custom" })).toBeInTheDocument();
+	});
+
+	it("drops a preset label when the range no longer matches it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const { rerender } = render(
+			<EventTimeFilter onChange={onChange} now={now} />,
+		);
+		await user.click(screen.getByRole("button", { name: "Any time" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Last 7d" }));
+		rerender(
+			<EventTimeFilter
+				from={NOW - 604_800_000}
+				onChange={onChange}
+				now={now}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Last 7d" })).toBeInTheDocument();
+		rerender(
+			<EventTimeFilter from={NOW - 3_600_000} onChange={onChange} now={now} />,
+		);
+		expect(screen.getByRole("button", { name: "Custom" })).toBeInTheDocument();
+	});
+
+	it("returns to Any time after applying an empty custom range", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<EventTimeFilter onChange={onChange} now={now} />);
+		await user.click(screen.getByRole("button", { name: "Any time" }));
+		await user.click(
+			screen.getByRole("menuitemradio", { name: "Custom range…" }),
+		);
+		await user.click(screen.getByRole("button", { name: "Apply range" }));
+		expect(onChange).toHaveBeenLastCalledWith({
+			from: undefined,
+			to: undefined,
+		});
+		expect(
+			screen.getByRole("button", { name: "Any time" }),
+		).toBeInTheDocument();
+	});
+
+	it("places the custom range on its own row after the toolbar", () => {
+		render(<EventTimeFilter from={1} onChange={vi.fn()} now={now} />);
+		expect(
+			screen.getByRole("group", { name: "Custom time range" }),
+		).toHaveClass("order-last", "basis-full");
 	});
 
 	it("uses the real clock by default", async () => {

@@ -38,20 +38,33 @@ const OPTIONS: { mode: Mode; label: string }[] = [
 
 const toDraft = (ms?: number) => (ms === undefined ? "" : toLocalInput(ms));
 
+function deriveMode(
+	from: number | undefined,
+	to: number | undefined,
+	preset: { mode: Mode; from: number } | null,
+	pickingCustom: boolean,
+): Mode {
+	if (from === undefined && to === undefined)
+		return pickingCustom ? "custom" : "any";
+	if (preset && to === undefined && preset.from === from) return preset.mode;
+	return "custom";
+}
+
 export function EventTimeFilter({
 	from,
 	to,
 	onChange,
 	now = Date.now,
 }: Range & { onChange: (r: Range) => void; now?: () => number }) {
-	const hasRange = from !== undefined || to !== undefined;
-	const [mode, setMode] = useState<Mode>(hasRange ? "custom" : "any");
+	const [preset, setPreset] = useState<{ mode: Mode; from: number } | null>(
+		null,
+	);
+	const [pickingCustom, setPickingCustom] = useState(false);
 	const [fromDraft, setFromDraft] = useState(toDraft(from));
 	const [toDraftValue, setToDraftValue] = useState(toDraft(to));
 
-	useEffect(() => {
-		if (!hasRange) setMode("any");
-	}, [hasRange]);
+	const mode = deriveMode(from, to, preset, pickingCustom);
+
 	useEffect(() => {
 		setFromDraft(toDraft(from));
 	}, [from]);
@@ -60,10 +73,24 @@ export function EventTimeFilter({
 	}, [to]);
 
 	const select = (next: Mode) => {
-		setMode(next);
+		setPickingCustom(next === "custom");
 		if (next === "custom") return;
-		if (next === "any") return onChange({ from: undefined, to: undefined });
-		onChange({ from: now() - PRESET_MS[next], to: undefined });
+		if (next === "any") {
+			setPreset(null);
+			return onChange({ from: undefined, to: undefined });
+		}
+		const start = now() - PRESET_MS[next];
+		setPreset({ mode: next, from: start });
+		onChange({ from: start, to: undefined });
+	};
+
+	const applyRange = () => {
+		setPickingCustom(false);
+		setPreset(null);
+		onChange({
+			from: fromLocalInput(fromDraft),
+			to: fromLocalInput(toDraftValue),
+		});
 	};
 
 	return (
@@ -88,7 +115,7 @@ export function EventTimeFilter({
 				</DropdownMenuContent>
 			</DropdownMenu>
 			{mode === "custom" && (
-				<fieldset className="flex flex-wrap items-end gap-2">
+				<fieldset className="order-last flex basis-full flex-wrap items-end gap-2">
 					<legend className="sr-only">Custom time range</legend>
 					<FormField htmlFor="range-from" label="From" labelClassName="text-xs">
 						<Input
@@ -106,16 +133,7 @@ export function EventTimeFilter({
 							onChange={(e) => setToDraftValue(e.target.value)}
 						/>
 					</FormField>
-					<Button
-						type="button"
-						size="sm"
-						onClick={() =>
-							onChange({
-								from: fromLocalInput(fromDraft),
-								to: fromLocalInput(toDraftValue),
-							})
-						}
-					>
+					<Button type="button" size="sm" onClick={applyRange}>
 						Apply range
 					</Button>
 				</fieldset>

@@ -67,6 +67,20 @@ export function EventFilters({
 		onApply({ provider_event_id: v || undefined });
 	};
 
+	const blurSearch = () => {
+		const v = provider.trim();
+		if (v === appliedProvider || v.startsWith("evt_")) return;
+		commitSearch();
+	};
+
+	const clearAll = () => {
+		setProvider("");
+		setHttpText("");
+		setHint(null);
+		setHttpError(null);
+		onApply(CLEARED);
+	};
+
 	const commitHttp = () => {
 		const raw = httpText.trim();
 		if (!raw) {
@@ -93,7 +107,7 @@ export function EventFilters({
 					value={provider}
 					onChange={(e) => setProvider(e.target.value)}
 					onKeyDown={(e) => e.key === "Enter" && commitSearch()}
-					onBlur={() => provider.trim() !== appliedProvider && commitSearch()}
+					onBlur={blurSearch}
 				/>
 				<ResourcePicker
 					kind="source"
@@ -133,11 +147,7 @@ export function EventFilters({
 					aria-describedby={httpError ? "f-http-error" : undefined}
 				/>
 				{hasAnyFilter(value) && (
-					<Button
-						type="button"
-						variant="ghost"
-						onClick={() => onApply(CLEARED)}
-					>
+					<Button type="button" variant="ghost" onClick={clearAll}>
 						Clear filters
 					</Button>
 				)}
