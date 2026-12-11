@@ -13,13 +13,22 @@ const PATHS: Record<JobName, string> = {
 	backup: "$.backup_at",
 };
 
-export async function beat(db: Db, job: JobName, at: number): Promise<void> {
-	const path = PATHS[job];
+export async function beat(
+	db: Db,
+	jobs: JobName | readonly JobName[],
+	at: number,
+): Promise<void> {
+	const list = typeof jobs === "string" ? [jobs] : jobs;
+	if (list.length === 0) return;
+	const pairs = sql.join(
+		list.map((job) => sql`${PATHS[job]}, ${at}`),
+		sql`, `,
+	);
 	await db.run(sql`
 		INSERT INTO settings(key, value_json, updated_at)
-		VALUES (${HEARTBEAT_KEY}, json_set('{}', '$.first_at', ${at}, ${path}, ${at}), ${at})
+		VALUES (${HEARTBEAT_KEY}, json_set('{}', '$.first_at', ${at}, ${pairs}), ${at})
 		ON CONFLICT(key) DO UPDATE SET
-			value_json = json_set(settings.value_json, ${path}, ${at}),
+			value_json = json_set(settings.value_json, ${pairs}),
 			updated_at = ${at}`);
 }
 

@@ -27,7 +27,7 @@ The scheduled handler dispatches on the cron expression:
 | `0 3 * * *` | Start the archive Workflow ([archives](archives.md)) |
 | `0 20 * * *` | Start the backup Workflow when enabled and none is running ([backups](backup-restore.md)) |
 
-Each job is idempotent and isolated: a failure is logged and the next tick starts over, and one job's failure does not stop the next job in the same tick. Reconcile, alerts, rollup, and the backup start record a heartbeat in the `jobs.heartbeat` settings row after succeeding (backup also when it is disabled or skipped); a heartbeat write failure is logged, never fails the job. `/healthz` reports `jobs_stale` when the reconcile heartbeat is more than five minutes old (see [monitoring](runbook.md#monitoring)).
+Each job is idempotent and isolated: a failure is logged and the next tick starts over, and one job's failure does not stop the next job in the same tick. Reconcile, alerts, rollup, and the backup start record a heartbeat in the `jobs.heartbeat` settings row after succeeding (backup also when it is disabled or skipped); reconcile and alerts record theirs together in one write right after the alerts job, before the minute tick's purges, listing only the jobs that succeeded; a heartbeat write failure is logged, never fails the job. `/healthz` reports `jobs_stale` when the reconcile heartbeat is more than five minutes old (see [monitoring](runbook.md#monitoring)).
 
 ## Design and interaction
 
@@ -42,6 +42,8 @@ Use the schema and migration files below for table and column names. The `ingres
 ## Ideas, boundaries, and open work
 
 Splitting ingress into a separate Worker is a future possibility, not the current deployment model. Throughput estimates are design targets until measured; see [operations](operations.md).
+
+Idle D1 cost: with no webhook traffic, nearly all D1 usage comes from the minute and five-minute crons. A 2026-12-10 production measurement (24 h, idle) showed about 86.6k rows read and 5.1k rows written, mostly from the `backup_stale` query, the rollup, the heartbeat upserts, and the `new_dead` cursor upsert. Since 1.2.1, scheduled jobs avoid writes that change nothing: reconcile and alerts share one heartbeat write, the dead cursor is written only when it advances, the rollup skips hours with no activity, and `backup_stale` reads its `MAX(finished_at)` through the `backups(status, finished_at)` index. The target is about 50k reads and 2.2k writes per idle day, with identical alerts, `/healthz` results, and `stats_hourly` contents. Boundaries: reconcile and alerts stay every minute (reconcile is the recovery path for failed queue sends), there is no global idle short-circuit that skips jobs when nothing is in flight (purges, `backup_stale`, and `d1_storage` must run regardless of traffic), and scheduled jobs add no KV or isolate caches.
 
 ## Source and verification entry points
 

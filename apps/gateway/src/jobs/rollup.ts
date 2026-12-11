@@ -3,6 +3,7 @@ import { settings, statsHourly } from "../core/db/schema";
 import {
 	floorHour,
 	HOUR_MS,
+	hourHasActivity,
 	oldestEventAt,
 	rollupHourStatements,
 } from "../core/db/stats";
@@ -60,6 +61,10 @@ export async function rollup(
 	const recompute = async (hour: number): Promise<boolean> => {
 		hours.push(hour);
 		try {
+			if (!(await hourHasActivity(deps.db, hour))) {
+				rows[hour] = 0;
+				return true;
+			}
 			const results = await deps.db.batch([
 				...rollupHourStatements(deps.db, hour),
 				deps.db

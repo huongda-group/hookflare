@@ -69,9 +69,9 @@ export async function runAlerts(
 		failed: 0,
 	};
 
-	const deadStmts: BatchItem[] = [
-		deadCursorStatement(deps.db, deadCursor.to, now),
-	];
+	const deadStmts: BatchItem[] = deadCursor.moved
+		? [deadCursorStatement(deps.db, deadCursor.to, now)]
+		: [];
 	let deadOpened = 0;
 	let opens = 0;
 	for (const a of active) {
@@ -110,9 +110,10 @@ export async function runAlerts(
 			await runSafely(deps, logger, stmts, a, () => result.opened++);
 		}
 	}
-	await runSafely(deps, logger, deadStmts, null, () => {
-		result.opened += deadOpened;
-	});
+	if (deadStmts.length > 0)
+		await runSafely(deps, logger, deadStmts, null, () => {
+			result.opened += deadOpened;
+		});
 
 	let resolves = 0;
 	for (const o of open) {

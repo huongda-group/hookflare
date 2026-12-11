@@ -8,6 +8,7 @@ This page lists open work, not release commitments. For implemented behavior, us
 
 - Live recovery drills, throughput benchmarks, and rollout readiness: see the [runbook](runbook.md#drills).
 - Manual browser zoom: see [dashboard verification](dashboard.md#ideas-boundaries-and-open-work).
+- Idle D1 usage after the 1.2.1 deploy: re-run the D1 GraphQL `d1QueriesAdaptiveGroups` query over an idle 24 h window and compare it against the baseline and targets in [architecture](architecture.md#ideas-boundaries-and-open-work).
 
 ## Backlog ideas
 

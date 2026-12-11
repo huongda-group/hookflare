@@ -659,7 +659,7 @@ export const backups = sqliteTable(
 	},
 	(t) => [
 		check("backups_status_check", inList("status", BACKUP_STATUSES)),
-		index("backups_status_idx").on(t.status),
+		index("backups_status_finished_idx").on(t.status, t.finishedAt),
 		index("backups_started_at_idx").on(t.startedAt),
 		uniqueIndex("backups_one_running_idx")
 			.on(t.status)

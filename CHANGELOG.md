@@ -7,6 +7,20 @@ For deployment and compatibility, see the [operations runbook](docs/runbook.md).
 
 See the [feature documentation](docs/README.md) for the current checkout.
 
+## [1.2.1] - 2026-12-11
+
+Cuts D1 writes on an idle deployment: reconcile and alerts record their
+heartbeats in one write, the `new_dead` alert cursor is written only when it
+advances, and the rollup skips hours with no activity. The scheduled minute
+tick now runs reconcile and alerts before the purges. The root deploy config
+mirrors the queue consumer's `max_batch_timeout`. Includes migration
+`0003_thin_elektra`, which replaces the `backups` status index with a
+`(status, finished_at)` index.
+See the [architecture](https://github.com/huongda-group/hookflare/blob/1.2.1/docs/architecture.md),
+[alerts](https://github.com/huongda-group/hookflare/blob/1.2.1/docs/alerts.md),
+and [overview](https://github.com/huongda-group/hookflare/blob/1.2.1/docs/overview.md)
+documentation.
+
 ## [1.2.0] - 2026-12-11
 
 Adds the ingress request log: every request to an existing, active source is
@@ -38,7 +52,8 @@ operator dashboard, built-in login with API tokens and RBAC, alerts, archival,
 and D1 backups. See the [feature documentation](https://github.com/huongda-group/hookflare/tree/1.0.0/docs)
 at this tag and the [installation guide](https://github.com/huongda-group/hookflare/tree/1.0.0#installation).
 
-[Unreleased]: https://github.com/huongda-group/hookflare/compare/1.2.0...HEAD
+[Unreleased]: https://github.com/huongda-group/hookflare/compare/1.2.1...HEAD
+[1.2.1]: https://github.com/huongda-group/hookflare/releases/tag/1.2.1
 [1.2.0]: https://github.com/huongda-group/hookflare/releases/tag/1.2.0
 [1.1.0]: https://github.com/huongda-group/hookflare/releases/tag/1.1.0
 [1.0.0]: https://github.com/huongda-group/hookflare/releases/tag/1.0.0

@@ -31,6 +31,15 @@ async function insertProject(id: string, status = "active") {
 }
 
 describe("baseline migration", () => {
+	it("backup_stale lookup uses the status+finished_at index", async () => {
+		const { results } = await env.DB.prepare(
+			"EXPLAIN QUERY PLAN SELECT MAX(finished_at) AS last_verified_at FROM backups WHERE status = 'verified'",
+		).all<{ detail: string }>();
+		expect(
+			results.some((r) => r.detail.includes("backups_status_finished_idx")),
+		).toBe(true);
+	});
+
 	it("creates every M1 table", async () => {
 		const { results } = await env.DB.prepare(
 			"SELECT name FROM sqlite_master WHERE type = 'table'",

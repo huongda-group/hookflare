@@ -485,6 +485,76 @@ describe("runAlerts", () => {
 		expect(same.detailsJson).toBe(inc.detailsJson);
 	});
 
+	it("initializes the dead cursor on the first run", async () => {
+		const { deps } = clockDeps(T);
+		await runAlerts(deps, logger);
+		const [cursor] = await deps.db
+			.select()
+			.from(settings)
+			.where(eq(settings.key, DEAD_CURSOR_KEY));
+		expect(JSON.parse(cursor.valueJson)).toEqual({ at: T - 10_000 });
+	});
+
+	it("leaves the dead cursor untouched when no delivery died", async () => {
+		const { deps, advance } = clockDeps(T + 400 * 86_400_000);
+		await runAlerts(deps, logger);
+		const read = () =>
+			deps.db.select().from(settings).where(eq(settings.key, DEAD_CURSOR_KEY));
+		const [first] = await read();
+		advance(60_000);
+		await runAlerts(deps, logger);
+		const [second] = await read();
+		expect(second.valueJson).toBe(first.valueJson);
+		expect(second.updatedAt).toBe(first.updatedAt);
+	});
+
+	it("alerts on a dead delivery after a long idle window", async () => {
+		const { deps, advance } = clockDeps(T);
+		await runAlerts(deps, logger);
+		for (let i = 0; i < 30; i++) {
+			advance(60_000);
+			await runAlerts(deps, logger);
+		}
+		const p = await seedPipeline(deps);
+		const now = T + 30 * 60_000;
+		await seedDelivery(deps, p, {
+			status: "dead",
+			delivery: { completedAt: now + 1_000 },
+		});
+		advance(60_000);
+		await runAlerts(deps, logger);
+		const [inc] = await incidents(deps, p.destination.id);
+		expect(inc.rule).toBe("new_dead");
+		expect(inc.status).toBe("open");
+		expect(JSON.parse(inc.detailsJson)).toMatchObject({ new_dead: 1 });
+		const [cursor] = await deps.db
+			.select()
+			.from(settings)
+			.where(eq(settings.key, DEAD_CURSOR_KEY));
+		expect(JSON.parse(cursor.valueJson)).toEqual({
+			at: now + 60_000 - 10_000,
+		});
+	});
+
+	it("logs alerts.write_failed and opens nothing when the dead batch fails", async () => {
+		const { deps, advance } = clockDeps(T + 500 * 86_400_000);
+		await runAlerts(deps, logger);
+		const p = await seedPipeline(deps);
+		await seedDelivery(deps, p, {
+			status: "dead",
+			delivery: { completedAt: T + 500 * 86_400_000 + 1_000 },
+		});
+		advance(60_000);
+		const spy = spyLogger();
+		const broken = faultyDeps(deps, {
+			d1: [{ match: /coalesce\(json_extract/ }],
+		});
+		const result = await runAlerts(broken, spy.logger);
+		expect(spy.errors).toContain("alerts.write_failed");
+		expect(result.opened).toBe(0);
+		expect(await incidents(deps, p.destination.id)).toEqual([]);
+	});
+
 	it("never moves the dead cursor backwards (overlapping runs)", async () => {
 		const { deps } = clockDeps(T);
 		await deps.db.insert(settings).values({
