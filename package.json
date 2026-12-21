@@ -23,9 +23,9 @@
 		"smoke:staging": "node scripts/smoke.mjs --config apps/gateway/wrangler.staging.jsonc"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
-		"typescript": "7.0.2",
-		"wrangler": "4.171.0"
+		"@biomejs/biome": "2.6.11",
+		"typescript": "7.1.2",
+		"wrangler": "4.176.0"
 	},
 	"workspaces": [
 		"apps/*",
