@@ -7,6 +7,6 @@
 		"start": "node src/server.mjs"
 	},
 	"dependencies": {
-		"jose": "^6.1.0"
+		"jose": "^6.3.1"
 	}
 }
