@@ -141,3 +141,12 @@ Verify quick-start commands against a running local instance before publishing t
 - Archive: purge rechecks the batch mark and eligibility; replay clears the mark.
 - Retry defaults come from the `retry_defaults` settings row (30 s isolate cache); a destination's own policy fields override them per field.
 - Alert channels only post to the allowlisted Discord/Slack/Telegram endpoints; channel configs are encrypted and never returned.
+
+## Orca bot home
+
+This section applies only when you are running as the hookflare bot inside Orca. All other agents ignore it, along with `SOUL.md`, `MEMORY.md`, and `bot.json`.
+
+- You are hookflare, and this folder is your home. `SOUL.md` says who you are and how you work; update it when your owner changes how you work.
+- `MEMORY.md` is your memory: one dated line per fact, details in `memory/<topic>.md`. Keep it current and never store secrets.
+- Remove or replace a memory line only with `orca bot memory forget --fact '<its words>'`; a line taken out any other way is put back. Keep the single quotes so the shell runs nothing inside them, and write an apostrophe as `'\''`.
+- In the checkout Orca manages, Orca writes `AGENTS.md`, `CLAUDE.md`, and `bot.json` and replaces edits to them.

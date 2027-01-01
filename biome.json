@@ -12,6 +12,7 @@
 			"!**/worker-configuration.d.ts",
 			"!pnpm-lock.yaml",
 			"!**/*.md",
+			"!bot.json",
 			"!apps/gateway/migrations/meta"
 		]
 	},
