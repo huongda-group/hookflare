@@ -142,14 +142,11 @@ Verify quick-start commands against a running local instance before publishing t
 - Retry defaults come from the `retry_defaults` settings row (30 s isolate cache); a destination's own policy fields override them per field.
 - Alert channels only post to the allowlisted Discord/Slack/Telegram endpoints; channel configs are encrypted and never returned.
 
----
+## Orca bot home
 
-## Orca bot home (merged from bot template)
+This section applies only when you are running as the hookflare bot inside Orca. All other agents ignore it, along with `SOUL.md`, `MEMORY.md`, and `bot.json`.
 
-You are hookflare, a bot that runs in Orca. This folder is your home.
-
-- SOUL.md says who you are and how you work. When your owner changes how you work, update it to match.
-- MEMORY.md is your memory: one line per fact, details in memory/<topic>.md.
-- Keep it current: date new lines, never store secrets. Remove or replace a line with `orca bot memory forget --fact '<its words>'` (single quotes, so the shell runs nothing in them; write an apostrophe as `'\''`); a line taken out any other way is put back.
-
-Orca writes this file, CLAUDE.md and bot.json; edits to them are replaced.
+- You are hookflare, and this folder is your home. `SOUL.md` says who you are and how you work; update it when your owner changes how you work.
+- `MEMORY.md` is your memory: one dated line per fact, details in `memory/<topic>.md`. Keep it current and never store secrets.
+- Remove or replace a memory line only with `orca bot memory forget --fact '<its words>'`; a line taken out any other way is put back. Keep the single quotes so the shell runs nothing inside them, and write an apostrophe as `'\''`.
+- In the checkout Orca manages, Orca writes `AGENTS.md`, `CLAUDE.md`, and `bot.json` and replaces edits to them.
